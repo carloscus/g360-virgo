@@ -1,5 +1,9 @@
 //! Envolunturas seguras sobre las declaraciones FFI de Win32.
-//! Todo el `unsafe` esta confinado a este modulo (y a ffi/structs.rs las declaraciones).
+//! Esta es la capa principal de `unsafe`: aca viven las declaraciones FFI y los
+//! envoltorios. Fuera de este modulo hay `unsafe` puntual en el WndProc de
+//! `src/app.rs` (un callback de Win32 no puede ser seguro), en un par de
+//! `zeroed()` en `src/tray.rs` y `src/app.rs`, y en la llamada a `enum_windows`
+//! de `src/desktops.rs` (que delegan en el contrato documentado aqui).
 //! Cada bloque unsafe lleva un comentario explicando por que es necesario.
 
 use crate::ffi::consts::*;

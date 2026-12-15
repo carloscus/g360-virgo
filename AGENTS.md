@@ -30,9 +30,11 @@ Un solo comando deja el repo listo y verifica que todo este en verde:
 - Cero dependencias externas: las APIs de Win32 se declaran a mano en `src/ffi/`.
 - Tests con `cargo test`; el harness corre en los dos targets (x64 e i686).
 - Comentarios que expliquen el POR QUE, no el QUE.
-- Todo `unsafe` fuera de `src/ffi/` se limita al WndProc de `src/app.rs` (que
-  tiene que ser un callback de Win32) y a un par de `zeroed()` en `src/tray.rs`;
-  cada uno lleva comentario del por que.
+- `src/ffi/` es la capa principal de `unsafe`. Fuera de ese modulo el `unsafe` es
+  puntual y acotado: el WndProc de `src/app.rs` (un callback de Win32 no puede
+  ser seguro), un par de `zeroed()` en `src/tray.rs` y `src/app.rs`, y la llamada
+  a `enum_windows` en `src/desktops.rs` (que delega en el contrato documentado
+  en `src/ffi/safe.rs`). Cada uno lleva comentario del por que.
 - `src/virgo.c` es el baseline de upstream: NO se modifica. Es la referencia del port.
 
 ## Variables de entorno

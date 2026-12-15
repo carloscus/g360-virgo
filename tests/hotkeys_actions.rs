@@ -232,6 +232,9 @@ fn c4_pause_resume_re_registers_the_modified_desktop_hotkey() {
     assert_eq!(LAST_VK.load(Ordering::SeqCst), 0x39);
 
     desktops.set_paused(true);
+    // Se resetea el recorder: si la reanudacion no registrara nada, el valor
+    // viejo 0x39 no puede hacer pasar el assert.
+    LAST_VK.store(0, Ordering::SeqCst);
     // Al reanudar, el atajo de escritorio se registra con el valor del INI.
     desktops.set_paused(false);
     assert_eq!(LAST_VK.load(Ordering::SeqCst), 0x39);

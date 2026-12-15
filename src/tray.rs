@@ -13,12 +13,13 @@ pub const WM_TRAYICON: u32 = WM_APP + 1;
 pub const TASKBAR_CREATED_MSG: &str = "TaskbarCreated";
 
 /// El icono de bandeja muestra un digito 1..9 (numero de escritorio actual).
+/// La ventana de la app (`nid.h_wnd`) NO es de este struct: el tray solo la
+/// usa como destino de los mensajes de la bandeja.
 struct TrayIcon {
     nid: NOTIFYICONDATAW,
     h_bitmap: HBITMAP,
     h_font: HFONT,
     h_mem_dc: HDC,
-    h_wnd: HWND,
     current_icon: HICON,
 }
 
@@ -57,7 +58,6 @@ impl TrayIcon {
             h_bitmap,
             h_font,
             h_mem_dc,
-            h_wnd,
             current_icon,
         })
     }
@@ -96,14 +96,14 @@ impl TrayIcon {
         let _ = self.modify();
     }
 
-    /// Libera todos los recursos.
+    /// Libera los recursos GDI y quita el icono de la bandeja.
+    /// NO destruye `h_wnd`: la ventana es de la app, no del tray.
     fn deinit(&mut self) {
         let _ = self.remove();
         destroy_icon(self.current_icon);
         delete_object(self.h_bitmap);
         delete_object(self.h_font);
         delete_dc(self.h_mem_dc);
-        destroy_window(self.h_wnd);
     }
 }
 
@@ -112,6 +112,8 @@ fn draw_icon(h_dc: HDC, h_bitmap: HBITMAP, h_font: HFONT, text: &[u16]) -> HICON
     let _ = select_object(h_dc, h_font);
     text_out(h_dc, 2, 0, text);
 
+    // unsafe: Win32 exige una struct C totalmente inicializada; zeroed es
+    // seguro para ICONINFO porque no contiene punteros ni campos no triviales.
     let mut icon_info: ICONINFO = unsafe { std::mem::zeroed() };
     icon_info.f_icon = 1;
     icon_info.x_hotspot = 0;

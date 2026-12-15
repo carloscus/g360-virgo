@@ -71,7 +71,16 @@ impl App {
         // recibir WM_TRAYICON en cuanto el shell conoce el icono.
         publish_window_state(state.as_mut(), h_wnd);
 
-        let tray = Tray::new(h_wnd).map_err(|_| AppError::Tray)?;
+        let tray = match Tray::new(h_wnd) {
+            Ok(tray) => tray,
+            Err(_) => {
+                // Si el tray falla, el Box de estado se libera al retornar el
+                // error: hay que limpiar GWLP_USERDATA para que ningun mensaje
+                // posterior lea un puntero colgante.
+                clear_window_state(h_wnd);
+                return Err(AppError::Tray);
+            }
+        };
         state.tray = tray;
 
         Ok(Self { state })
@@ -88,6 +97,9 @@ impl App {
     /// Bucle principal de mensajes. Retorna cuando se recibe WM_QUIT o la accion Quit.
     fn run_loop(&mut self) -> RunResult {
         loop {
+            // unsafe: MSG es una struct C de Win32 y GetMessage la llena
+            // in-place; zeroed es seguro porque no tiene punteros ni campos
+            // no triviales, y garantiza una inicializacion valida.
             let mut msg: MSG = unsafe { std::mem::zeroed() };
             if !get_message_w(&mut msg, 0) {
                 break;
@@ -133,7 +145,8 @@ impl App {
         matches!(result, DeskResult::Quit)
     }
 
-    /// Desinicializa: muestra todas las ventanas y elimina el icono de bandeja.
+    /// Desinicializa: muestra todas las ventanas, elimina el icono de bandeja
+    /// y destruye la ventana de la app (que es de la app, no del tray).
     pub fn deinit(&mut self) {
         // Colectamos los HWND primero para no mantener un borrow inmutable de
         // `self.desktops` mientras llamamos a `os_mut()` (mutable).
@@ -145,6 +158,9 @@ impl App {
             self.state.desktops.os_mut().show_window(hwnd, true);
         }
         self.state.tray.deinit();
+        // La ventana de mensajes la creo la app: la destruye la app.
+        let hwnd = self.state.hwnd;
+        crate::ffi::safe::destroy_window(hwnd);
     }
 
     /// Acceso al estado de escritorios (para tests e integracion).

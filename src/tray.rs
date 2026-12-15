@@ -51,7 +51,8 @@ impl TrayIcon {
         nid.cb_size = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
         nid.h_wnd = h_wnd;
         nid.u_id = 100;
-        nid.u_flags = NIF_ICON;
+        nid.u_flags = NIF_ICON | NIF_MESSAGE;
+        nid.u_callback_message = WM_TRAYICON;
 
         let h_dc = get_dc(h_wnd);
         let h_bitmap = create_compatible_bitmap(h_dc, cx, cx);

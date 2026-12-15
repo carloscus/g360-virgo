@@ -71,8 +71,8 @@ impl Os for RealOs {
     }
 
     fn set_tray_number(&mut self, _number: u32) {
-        // El icono de bandeja lo gestiona `Tray` directamente desde app.rs;
-        // aqui es un no-op (fachada mantenida para que el fake sea testeable).
+        // En la implementacion real el icono lo aplica `App` sobre `Tray`.
+        // Este metodo queda para que el fake de test observe la transicion.
     }
 
     fn notify(&mut self, title: &str, body: &str) {

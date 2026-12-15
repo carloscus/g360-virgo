@@ -126,6 +126,18 @@ extern "system" {
     fn GetDC(h_wnd: HWND) -> HDC;
     /// Liberar un DC de ventana.
     fn ReleaseDC(h_wnd: HWND, h_dc: HDC) -> i32;
+    /// Guardar un puntero de usuario en la ventana.
+    #[cfg(target_pointer_width = "64")]
+    fn SetWindowLongPtrW(h_wnd: HWND, index: i32, value: isize) -> isize;
+    /// Obtener un puntero de usuario de la ventana.
+    #[cfg(target_pointer_width = "64")]
+    fn GetWindowLongPtrW(h_wnd: HWND, index: i32) -> isize;
+    /// Guardar un valor de 32 bits en la ventana (API de compatibilidad x86).
+    #[cfg(target_pointer_width = "32")]
+    fn SetWindowLongW(h_wnd: HWND, index: i32, value: i32) -> i32;
+    /// Obtener un valor de 32 bits de la ventana (API de compatibilidad x86).
+    #[cfg(target_pointer_width = "32")]
+    fn GetWindowLongW(h_wnd: HWND, index: i32) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -486,6 +498,34 @@ pub fn get_dc(h_wnd: HWND) -> HDC {
 pub fn release_dc(h_wnd: HWND, h_dc: HDC) -> bool {
     // unsafe: libera el DC asociado a la ventana indicada.
     unsafe { ReleaseDC(h_wnd, h_dc) != 0 }
+}
+
+/// Guarda un puntero de usuario en la ventana.
+pub fn set_window_long_ptr_w(hwnd: HWND, index: i32, value: isize) -> isize {
+    // unsafe: Win32 guarda un valor opaco asociado a la ventana indicada.
+    #[cfg(target_pointer_width = "64")]
+    {
+        unsafe { SetWindowLongPtrW(hwnd, index, value) }
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        // En x86 el puntero cabe en 32 bits y la API Wide no esta exportada.
+        unsafe { SetWindowLongW(hwnd, index, value as i32) as isize }
+    }
+}
+
+/// Obtiene un puntero de usuario de la ventana.
+pub fn get_window_long_ptr_w(hwnd: HWND, index: i32) -> isize {
+    // unsafe: consulta un valor opaco asociado a la ventana indicada.
+    #[cfg(target_pointer_width = "64")]
+    {
+        unsafe { GetWindowLongPtrW(hwnd, index) }
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        // En x86 el puntero cabe en 32 bits y la API Wide no esta exportada.
+        unsafe { GetWindowLongW(hwnd, index) as isize }
+    }
 }
 
 /// Obtiene el handle del modulo actual (exe).

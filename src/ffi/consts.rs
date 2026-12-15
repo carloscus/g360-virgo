@@ -75,6 +75,7 @@ pub const VK_SPACE: u32 = 0x20;
 
 pub const GWL_STYLE: i32 = -16;
 pub const GWL_EXSTYLE: i32 = -20;
+pub const GWL_USERDATA: i32 = -21;
 
 pub const WS_CAPTION: u32 = 0x00C0_0000;
 pub const WS_SYSMENU: u32 = 0x0008_0000;

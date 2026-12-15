@@ -73,6 +73,9 @@ Los ejecutables quedan en:
 
 ## Verificacion
 
+La suite automatizada contiene **63 tests** (17 unitarios y 46 de integracion),
+ejecutados en los targets x64 e i686.
+
 `.\scripts\verify.ps1` es el comando unico de verificacion del repo. En orden:
 
 1. `cargo fmt --check`
@@ -83,7 +86,10 @@ Los ejecutables quedan en:
 6. `cargo build --release --offline --locked --target i686-pc-windows-msvc`
 7. Validacion PE de ambos ejecutables (machine x64/x86 y subsystem GUI).
 8. Smoke test: `virgo.exe --selftest` debe terminar con exit code 0 e imprimir
-   `SELFTEST ok`. Se puede omitir con `-SkipSmoke` (lo usa la CI).
+   `SELFTEST ok hotkeys=21 tray=ok`. En local valida R1.11: arranque, registro
+   de hotkeys y creacion del icono de bandeja. En CI se usa `-SkipSmoke`
+   porque el runner no tiene sesion interactiva; alli solo se validan
+   compilacion y arranque.
 9. `g360 audit .`: la auditoria del ecosistema; si la CLI global `g360` no esta
    instalada, el script emite un aviso claro y continua.
 

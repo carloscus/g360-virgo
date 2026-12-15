@@ -1,6 +1,8 @@
-use g360_virgo::actions::{default_table, find_by_hotkey, find_by_id, merge_with_ini, ActionId};
+use g360_virgo::actions::{
+    default_table, find_by_hotkey, find_by_id, merge_with_ini, register_all, ActionId,
+};
 use g360_virgo::config::Config;
-use g360_virgo::desktops::{fake::FakeOs, Desktops};
+use g360_virgo::desktops::{fake::FakeOs, Desktops, Os};
 use g360_virgo::hotkeys::{parse_hotkey, Hotkey, Mods};
 
 #[test]
@@ -54,17 +56,22 @@ fn c3_default_table_has_unique_bounded_ids_and_distinct_numeric_actions() {
 #[test]
 fn c4_failed_hotkey_registration_is_reported_without_stopping_the_app() {
     let mut fake = FakeOs::new();
+    fake.windows = vec![10];
+    fake.visible = vec![10];
     fake.failing_hotkeys = vec![ActionId::Switch2.as_u32()];
+    let table = default_table();
     let mut desktops = Desktops::new(fake);
+    desktops.set_table(table.clone());
 
-    let failed = desktops.register_desktop_hotkeys();
+    let failed = register_all(desktops.os_mut(), &table);
 
     assert_eq!(failed, vec![ActionId::Switch2]);
     assert!(!desktops
         .os_mut()
         .registered
         .contains(&ActionId::Switch2.as_u32()));
-    assert_eq!(desktops.os_mut().registered.len(), 15);
+    // Switch2 falla; los otros 20 atajos de la tabla quedan registrados.
+    assert_eq!(desktops.os_mut().registered.len(), 20);
     assert_eq!(desktops.current(), 0);
 
     desktops.go_next();
@@ -73,6 +80,105 @@ fn c4_failed_hotkey_registration_is_reported_without_stopping_the_app() {
     desktops.set_paused(true);
     desktops.set_paused(false);
     assert!(!desktops.os_mut().notifications.is_empty());
+}
+
+#[test]
+fn c4_registration_uses_the_modified_table_after_pause() {
+    let mut fake = FakeOs::new();
+    fake.windows = vec![10];
+    fake.visible = vec![10];
+    let mut table = default_table();
+    let switch2 = table
+        .iter_mut()
+        .find(|spec| spec.id == ActionId::Switch2)
+        .expect("Switch2 presente");
+    switch2.hotkey = Some(parse_hotkey("alt+9").expect("atajo valido"));
+
+    let mut desktops = Desktops::new(fake);
+    desktops.set_table(table.clone());
+    assert!(register_all(desktops.os_mut(), &table).is_empty());
+
+    desktops.set_paused(true);
+    assert!(desktops.os_mut().registered.is_empty());
+
+    desktops.set_paused(false);
+    let fake = desktops.os_mut();
+    assert!(fake.registered.contains(&ActionId::Switch2.as_u32()));
+    assert_eq!(fake.registered.len(), 21);
+}
+
+#[test]
+fn c4_registration_uses_the_modified_hotkey_not_the_default() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static LAST_VK: AtomicU32 = AtomicU32::new(0);
+
+    struct RecordingOs {
+        registered: Vec<u32>,
+    }
+
+    impl Os for RecordingOs {
+        fn enum_top_level_windows(&self, _out: &mut Vec<g360_virgo::windows::NativeWindow>) {}
+        fn window_info(
+            &self,
+            _hwnd: g360_virgo::windows::NativeWindow,
+        ) -> Option<g360_virgo::desktops::WindowInfo> {
+            None
+        }
+        fn is_window_alive(&self, _hwnd: g360_virgo::windows::NativeWindow) -> bool {
+            true
+        }
+        fn is_window_visible(&self, _hwnd: g360_virgo::windows::NativeWindow) -> bool {
+            true
+        }
+        fn foreground_window(&self) -> Option<g360_virgo::windows::NativeWindow> {
+            None
+        }
+        fn show_window(&mut self, _hwnd: g360_virgo::windows::NativeWindow, _show: bool) {}
+        fn set_tray_number(&mut self, _number: u32) {}
+        fn notify(&mut self, _title: &str, _body: &str) {}
+        fn register_hotkey(&mut self, id: u32, _mods: u32, vk: u32) -> bool {
+            self.registered.push(id);
+            if id == ActionId::Switch2.as_u32() {
+                LAST_VK.store(vk, Ordering::SeqCst);
+            }
+            true
+        }
+        fn unregister_hotkey(&mut self, _id: u32) -> bool {
+            true
+        }
+    }
+
+    let mut table = default_table();
+    let switch2 = table
+        .iter_mut()
+        .find(|spec| spec.id == ActionId::Switch2)
+        .expect("Switch2 presente");
+    switch2.hotkey = Some(parse_hotkey("alt+9").expect("atajo valido"));
+
+    let mut os = RecordingOs {
+        registered: Vec::new(),
+    };
+    assert!(register_all(&mut os, &table).is_empty());
+
+    assert_eq!(os.registered.len(), 21);
+    assert_eq!(LAST_VK.load(Ordering::SeqCst), 0x39);
+    assert_ne!(LAST_VK.load(Ordering::SeqCst), 0x32);
+}
+
+#[test]
+fn c4_unregister_all_removes_every_table_hotkey() {
+    let mut fake = FakeOs::new();
+    fake.windows = vec![10];
+    fake.visible = vec![10];
+    let table = default_table();
+    let mut desktops = Desktops::new(fake);
+    desktops.set_table(table.clone());
+    assert!(register_all(desktops.os_mut(), &table).is_empty());
+    assert_eq!(desktops.os_mut().registered.len(), 21);
+
+    g360_virgo::actions::unregister_all(desktops.os_mut(), &table);
+    assert!(desktops.os_mut().registered.is_empty());
 }
 
 #[test]

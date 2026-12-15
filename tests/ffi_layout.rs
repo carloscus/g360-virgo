@@ -2,6 +2,7 @@ use g360_virgo::ffi::structs::{
     TimeoutOrVersion, HICON, HWND, ICONINFO, MSG, NOTIFYICONDATAW, POINT, RECT, WINDOWINFO,
     WNDCLASSW,
 };
+use g360_virgo::tray::notify_icon_data_size;
 
 #[test]
 fn notifyicondataw_layout() {
@@ -206,26 +207,87 @@ fn wndclassw_layout() {
 
 #[test]
 fn notifyicondataw_size_matches_the_cb_size_written_by_the_app() {
-    let expected = std::mem::size_of::<NOTIFYICONDATAW>();
-    let nid = NOTIFYICONDATAW {
-        cb_size: expected as u32,
-        h_wnd: 0,
-        u_id: 0,
-        u_flags: 0,
-        u_callback_message: 0,
-        h_icon: 0,
-        sz_tip: [0; 128],
-        dw_state: 0,
-        dw_state_mask: 0,
-        sz_info: [0; 256],
-        union: TimeoutOrVersion { u_timeout: 0 },
-        sz_info_title: [0; 64],
-        dw_info_flags: 0,
-        guid_item: [0; 16],
-        h_balloon_icon: 0,
-    };
+    assert_eq!(
+        notify_icon_data_size() as usize,
+        std::mem::size_of::<NOTIFYICONDATAW>()
+    );
+}
 
-    assert_eq!(nid.cb_size as usize, expected);
+#[test]
+fn enum_windows_trampoline_preserves_lparam_and_respects_return_value() {
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    static STOP: AtomicBool = AtomicBool::new(false);
+    static RECEIVED: AtomicIsize = AtomicIsize::new(0);
+
+    fn probe_callback(hwnd: HWND) -> bool {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        RECEIVED.store(hwnd, Ordering::SeqCst);
+        !STOP.load(Ordering::SeqCst)
+    }
+
+    CALLS.store(0, Ordering::SeqCst);
+    STOP.store(false, Ordering::SeqCst);
+    RECEIVED.store(0, Ordering::SeqCst);
+    let callback: fn(HWND) -> bool = probe_callback;
+    let boxed = Box::new(callback);
+    let ptr = Box::into_raw(boxed) as isize;
+    // unsafe: el puntero apunta al Box vivo del callback durante la llamada.
+    let result = unsafe { g360_virgo::ffi::call_window_enum_callback::<fn(HWND) -> bool>(42, ptr) };
+    // unsafe: recuperamos el Box publicado para no filtrar memoria.
+    drop(unsafe { Box::from_raw(ptr as *mut fn(HWND) -> bool) });
+
+    assert_eq!(result, 1);
+    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(RECEIVED.load(Ordering::SeqCst), 42);
+
+    CALLS.store(0, Ordering::SeqCst);
+    STOP.store(true, Ordering::SeqCst);
+    RECEIVED.store(0, Ordering::SeqCst);
+    let callback: fn(HWND) -> bool = probe_callback;
+    let boxed = Box::new(callback);
+    let ptr = Box::into_raw(boxed) as isize;
+    // unsafe: el puntero apunta al Box vivo del callback durante la llamada.
+    let result = unsafe { g360_virgo::ffi::call_window_enum_callback::<fn(HWND) -> bool>(42, ptr) };
+    // unsafe: recuperamos el Box publicado para no filtrar memoria.
+    drop(unsafe { Box::from_raw(ptr as *mut fn(HWND) -> bool) });
+
+    assert_eq!(result, 0);
+    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(RECEIVED.load(Ordering::SeqCst), 42);
+}
+
+#[test]
+fn enum_windows_real_api_stops_on_false_and_enumerates_on_true() {
+    let mut count = 0usize;
+    // unsafe: el contrato documenta que el closure no debe hacer panic.
+    unsafe {
+        g360_virgo::ffi::enum_windows(
+            |_| {
+                count += 1;
+                false
+            },
+            0,
+        )
+    };
+    assert_eq!(count, 1);
+
+    let mut total = 0usize;
+    // unsafe: el contrato documenta que el closure no debe hacer panic.
+    unsafe {
+        g360_virgo::ffi::enum_windows(
+            |_| {
+                total += 1;
+                true
+            },
+            0,
+        )
+    };
+    assert!(
+        total > 0,
+        "la sesion de Windows deberia tener al menos una ventana top-level"
+    );
 }
 
 #[test]

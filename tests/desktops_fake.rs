@@ -129,6 +129,97 @@ fn d7_previous_and_next_wrap_around_and_respect_pause() {
 }
 
 #[test]
+fn d8_toggle_pause_changes_state_and_notifies_on_resume_failure() {
+    let mut fake = FakeOs::new();
+    let mut table = g360_virgo::actions::default_table();
+    let switch2 = table
+        .iter_mut()
+        .find(|spec| spec.id == g360_virgo::actions::ActionId::Switch2)
+        .expect("Switch2 presente");
+    switch2.hotkey = Some(g360_virgo::hotkeys::parse_hotkey("alt+9").expect("atajo valido"));
+    fake.failing_hotkeys = vec![g360_virgo::actions::ActionId::Switch2.as_u32()];
+
+    let mut desktops = Desktops::new(fake);
+    desktops.set_table(table.clone());
+    g360_virgo::actions::register_all(desktops.os_mut(), &table);
+
+    assert!(desktops.toggle_pause());
+    assert!(desktops.is_paused());
+    assert!(desktops.os_mut().notifications.is_empty());
+    assert!(desktops.os_mut().registered.is_empty());
+
+    assert!(!desktops.toggle_pause());
+    assert!(!desktops.is_paused());
+    assert!(!desktops.os_mut().notifications.is_empty());
+}
+
+#[test]
+fn d10_unpinning_restores_the_window_to_the_current_desktop() {
+    let mut fake = FakeOs::new();
+    fake.windows = vec![10];
+    fake.visible = vec![10];
+    fake.foreground = Some(10);
+
+    let mut desktops = Desktops::new(fake);
+    desktops.toggle_pin_active();
+    assert!(desktops.is_pinned(10));
+    assert!(desktops.windows_of(0).is_empty());
+
+    desktops.toggle_pin_active();
+    assert!(!desktops.is_pinned(10));
+    assert!(desktops.windows_of(0).contains(&10));
+}
+
+#[test]
+fn d9_refresh_removes_hidden_only_from_the_current_desktop() {
+    let mut fake = FakeOs::new();
+    fake.windows = vec![10, 20];
+    fake.visible = vec![10, 20];
+
+    let mut desktops = Desktops::new(fake);
+    desktops.refresh();
+
+    // 10 y 20 comienzan en el escritorio actual (0).
+    assert!(desktops.windows_of(0).contains(&10));
+    assert!(desktops.windows_of(0).contains(&20));
+
+    // Movemos 20 al escritorio 1 mientras 10 se queda en 0.
+    let fake = desktops.os_mut();
+    fake.foreground = Some(20);
+    desktops.move_active_to(1);
+    assert!(desktops.windows_of(0).contains(&10));
+    assert!(desktops.windows_of(1).contains(&20));
+
+    // 20 sigue visible pero pertenece a otro escritorio: refresh no la quita.
+    let fake = desktops.os_mut();
+    fake.visible = vec![20];
+    desktops.refresh();
+    assert!(desktops.windows_of(1).contains(&20));
+
+    // 10 es del escritorio actual (0) y no esta visible: refresh la quita.
+    assert!(!desktops.windows_of(0).contains(&10));
+}
+
+#[test]
+fn d11_refresh_removes_hidden_window_from_the_current_desktop() {
+    let mut fake = FakeOs::new();
+    fake.windows = vec![10];
+    fake.visible = vec![10];
+
+    let mut desktops = Desktops::new(fake);
+    desktops.refresh();
+    assert!(desktops.windows_of(0).contains(&10));
+
+    // 10 deja de estar visible: refresh la quita del escritorio actual y no
+    // la re-agrega porque GetWindowInfo ya no informa WS_VISIBLE.
+    let fake = desktops.os_mut();
+    fake.visible.clear();
+    desktops.refresh();
+
+    assert!(!desktops.windows_of(0).contains(&10));
+}
+
+#[test]
 fn fake_os_contract_supports_the_desktop_suite() {
     let mut fake = FakeOs::new();
     fake.windows = vec![10];

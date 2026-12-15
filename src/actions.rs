@@ -10,6 +10,28 @@ use crate::ffi::{
 };
 use crate::hotkeys::{Hotkey, Mods, Vk};
 
+/// Registra todos los atajos de una tabla de acciones.
+/// Devuelve los ids que no se pudieron registrar sin interrumpir la aplicacion.
+pub fn register_all<O: crate::desktops::Os>(os: &mut O, table: &[ActionSpec]) -> Vec<ActionId> {
+    let mut failed = Vec::new();
+    for spec in table {
+        if let Some(hk) = spec.hotkey {
+            let mods = hk.mods.0 | crate::hotkeys::Mods::NOREPEAT.0;
+            if !os.register_hotkey(spec.id.as_u32(), mods, hk.vk) {
+                failed.push(spec.id);
+            }
+        }
+    }
+    failed
+}
+
+/// Libera todos los atajos declarados por una tabla de acciones.
+pub fn unregister_all<O: crate::desktops::Os>(os: &mut O, table: &[ActionSpec]) {
+    for spec in table {
+        let _ = os.unregister_hotkey(spec.id.as_u32());
+    }
+}
+
 /// Id de notificacion estable: el valor que viaja en `wParam` de WM_HOTKEY y
 /// en `idCommand` del menu de bandeja. 0 queda libre como "sin accion".
 /// Los discriminantes son EXPLICITOS (E-08): no se usan `...` ni valores implicitos.
@@ -45,31 +67,33 @@ impl ActionId {
         self as u32
     }
 
-    /// Construye un `ActionId` a partir de su valor numerico (usado por el menu).
-    pub fn from_u32(v: u32) -> Self {
+    /// Construye un `ActionId` a partir de su valor numerico.
+    /// Devuelve `None` para ids desconocidos para evitar ejecutar una accion
+    /// arbitraria por error.
+    pub fn from_u32(v: u32) -> Option<Self> {
         match v {
-            1 => ActionId::Switch1,
-            2 => ActionId::Switch1Numpad,
-            3 => ActionId::Move1,
-            4 => ActionId::Move1Numpad,
-            5 => ActionId::Switch2,
-            6 => ActionId::Switch2Numpad,
-            7 => ActionId::Move2,
-            8 => ActionId::Move2Numpad,
-            9 => ActionId::Switch3,
-            10 => ActionId::Switch3Numpad,
-            11 => ActionId::Move3,
-            12 => ActionId::Move3Numpad,
-            13 => ActionId::Switch4,
-            14 => ActionId::Switch4Numpad,
-            15 => ActionId::Move4,
-            16 => ActionId::Move4Numpad,
-            17 => ActionId::Prev,
-            18 => ActionId::Next,
-            19 => ActionId::Pin,
-            20 => ActionId::Toggle,
-            21 => ActionId::Quit,
-            _ => ActionId::Quit,
+            1 => Some(ActionId::Switch1),
+            2 => Some(ActionId::Switch1Numpad),
+            3 => Some(ActionId::Move1),
+            4 => Some(ActionId::Move1Numpad),
+            5 => Some(ActionId::Switch2),
+            6 => Some(ActionId::Switch2Numpad),
+            7 => Some(ActionId::Move2),
+            8 => Some(ActionId::Move2Numpad),
+            9 => Some(ActionId::Switch3),
+            10 => Some(ActionId::Switch3Numpad),
+            11 => Some(ActionId::Move3),
+            12 => Some(ActionId::Move3Numpad),
+            13 => Some(ActionId::Switch4),
+            14 => Some(ActionId::Switch4Numpad),
+            15 => Some(ActionId::Move4),
+            16 => Some(ActionId::Move4Numpad),
+            17 => Some(ActionId::Prev),
+            18 => Some(ActionId::Next),
+            19 => Some(ActionId::Pin),
+            20 => Some(ActionId::Toggle),
+            21 => Some(ActionId::Quit),
+            _ => None,
         }
     }
 }
@@ -305,6 +329,14 @@ mod tests {
             vk: 0x41,
         }; // 'A'
         assert_eq!(find_by_hotkey(&table, &hk), None);
+    }
+
+    #[test]
+    fn action_id_from_u32_rejects_unknown_values() {
+        assert_eq!(ActionId::from_u32(1), Some(ActionId::Switch1));
+        assert_eq!(ActionId::from_u32(21), Some(ActionId::Quit));
+        assert_eq!(ActionId::from_u32(0), None);
+        assert_eq!(ActionId::from_u32(999), None);
     }
 
     #[test]

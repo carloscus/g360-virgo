@@ -5,15 +5,13 @@
 
 use std::collections::HashSet;
 
-use crate::actions::{Action, ActionId};
+use crate::actions::{Action, ActionId, ActionSpec};
 use crate::ffi::consts::{MB_ICONEXCLAMATION, MB_OK};
 use crate::ffi::{
     enum_windows, foreground_window, is_window_alive, is_window_visible, message_box,
     register_hotkey as ffi_register_hotkey, show_window, to_wide,
-    unregister_hotkey as ffi_unregister_hotkey, window_info, VK_1, VK_2, VK_3, VK_4, VK_NUMPAD1,
-    VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4,
+    unregister_hotkey as ffi_unregister_hotkey, window_info,
 };
-use crate::hotkeys::Mods;
 use crate::windows::{NativeWindow, WindowList};
 
 /// Implementacion real de `Os` sobre las API de Win32 (capa FFI).
@@ -130,6 +128,7 @@ pub struct Desktops<O: Os> {
     pub paused: bool,
     pinned: HashSet<NativeWindow>,
     desks: [WindowList; NUM_DESKTOPS],
+    table: Vec<ActionSpec>,
 }
 
 impl<O: Os> Desktops<O> {
@@ -140,7 +139,13 @@ impl<O: Os> Desktops<O> {
             paused: false,
             pinned: HashSet::new(),
             desks: std::array::from_fn(|_| WindowList::new()),
+            table: Vec::new(),
         }
+    }
+
+    /// Define la tabla de acciones como unica fuente de verdad de los atajos.
+    pub fn set_table(&mut self, table: Vec<ActionSpec>) {
+        self.table = table;
     }
 
     pub fn current(&self) -> usize {
@@ -157,9 +162,9 @@ impl<O: Os> Desktops<O> {
     pub fn toggle_pause(&mut self) -> bool {
         self.paused = !self.paused;
         if self.paused {
-            self.unregister_desktop_hotkeys();
+            crate::actions::unregister_all(&mut self.os, &self.table);
         } else {
-            let failed = self.register_desktop_hotkeys();
+            let failed = crate::actions::register_all(&mut self.os, &self.table);
             if !failed.is_empty() {
                 let ids: Vec<String> = failed.iter().map(|i| i.to_string()).collect();
                 self.os.notify(
@@ -175,9 +180,9 @@ impl<O: Os> Desktops<O> {
         if paused != self.paused {
             self.paused = paused;
             if paused {
-                self.unregister_desktop_hotkeys();
+                crate::actions::unregister_all(&mut self.os, &self.table);
             } else {
-                let failed = self.register_desktop_hotkeys();
+                let failed = crate::actions::register_all(&mut self.os, &self.table);
                 if !failed.is_empty() {
                     let ids: Vec<String> = failed.iter().map(|i| i.as_u32().to_string()).collect();
                     self.os.notify(
@@ -323,10 +328,9 @@ impl<O: Os> Desktops<O> {
         }
         if self.pinned.contains(&hwnd) {
             self.pinned.remove(&hwnd);
-            // la ventana vuelve a su escritorio actual (si estaba en uno)
-            if !self.desks[self.current].contains(hwnd) {
-                // no la re-agregamos automaticamente: sigue donde estaba
-            }
+            // Al desfijar vuelve al escritorio actual: el usuario espera verla
+            // nuevamente en el escritorio donde esta trabajando.
+            self.desks[self.current].add(hwnd);
         } else {
             // quitarla de cualquier escritorio y ponerla en pinned
             for desk in self.desks.iter_mut() {
@@ -378,124 +382,10 @@ impl<O: Os> Desktops<O> {
 
     // --- registro de hotkeys de escritorio (E-01) ---
 
-    /// Registra los atajos de escritorio y devuelve los ids que no se pudieron
-    /// registrar. Nunca termina el proceso ante un fallo de registro.
+    /// Registra los atajos declarados por la tabla y devuelve los ids que no se
+    /// pudieron registrar. Nunca termina el proceso ante un fallo de registro.
     pub fn register_desktop_hotkeys(&mut self) -> Vec<ActionId> {
-        let mut failed = Vec::new();
-        // Switch y Move de la fila superior y del numerico, por id estable.
-        let registrations: Vec<(u32, u32, u32)> = vec![
-            (
-                ActionId::Switch1 as u32,
-                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_1,
-            ),
-            (
-                ActionId::Switch1Numpad as u32,
-                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_NUMPAD1,
-            ),
-            (
-                ActionId::Move1 as u32,
-                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_1,
-            ),
-            (
-                ActionId::Move1Numpad as u32,
-                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_NUMPAD1,
-            ),
-            (
-                ActionId::Switch2 as u32,
-                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_2,
-            ),
-            (
-                ActionId::Switch2Numpad as u32,
-                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_NUMPAD2,
-            ),
-            (
-                ActionId::Move2 as u32,
-                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_2,
-            ),
-            (
-                ActionId::Move2Numpad as u32,
-                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_NUMPAD2,
-            ),
-            (
-                ActionId::Switch3 as u32,
-                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_3,
-            ),
-            (
-                ActionId::Switch3Numpad as u32,
-                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_NUMPAD3,
-            ),
-            (
-                ActionId::Move3 as u32,
-                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_3,
-            ),
-            (
-                ActionId::Move3Numpad as u32,
-                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_NUMPAD3,
-            ),
-            (
-                ActionId::Switch4 as u32,
-                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_4,
-            ),
-            (
-                ActionId::Switch4Numpad as u32,
-                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_NUMPAD4,
-            ),
-            (
-                ActionId::Move4 as u32,
-                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_4,
-            ),
-            (
-                ActionId::Move4Numpad as u32,
-                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
-                VK_NUMPAD4,
-            ),
-        ];
-        for (id, mods, vk) in registrations {
-            if !self.os.register_hotkey(id, mods, vk) {
-                failed.push(ActionId::from_u32(id));
-            }
-        }
-        failed
-    }
-
-    /// Libera todos los hotkeys de escritorio (lista fija, ids estables de la tabla).
-    /// Usado al entrar en pausa y al salir de la app (E-02).
-    fn unregister_desktop_hotkeys(&mut self) {
-        for id in [
-            ActionId::Switch1 as u32,
-            ActionId::Switch1Numpad as u32,
-            ActionId::Move1 as u32,
-            ActionId::Move1Numpad as u32,
-            ActionId::Switch2 as u32,
-            ActionId::Switch2Numpad as u32,
-            ActionId::Move2 as u32,
-            ActionId::Move2Numpad as u32,
-            ActionId::Switch3 as u32,
-            ActionId::Switch3Numpad as u32,
-            ActionId::Move3 as u32,
-            ActionId::Move3Numpad as u32,
-            ActionId::Switch4 as u32,
-            ActionId::Switch4Numpad as u32,
-            ActionId::Move4 as u32,
-            ActionId::Move4Numpad as u32,
-        ] {
-            let _ = self.os.unregister_hotkey(id);
-        }
+        crate::actions::register_all(&mut self.os, &self.table)
     }
 }
 
@@ -615,10 +505,18 @@ pub mod fake {
             if self.invalid.contains(&hwnd) {
                 return None; // GetWindowInfo fallo: la ventana no es valida (fix B-02)
             }
+            // El bit WS_VISIBLE debe ser coherente con is_window_visible: en Win32 real
+            // GetWindowInfo().dwStyle e IsWindowVisible() coinciden para ventanas top-level.
+            let visible = self.visible.contains(&hwnd);
+            let style = if visible {
+                crate::ffi::consts::WS_VISIBLE
+            } else {
+                0
+            };
             Some(WindowInfo {
-                style: 0x1000_0000,
+                style,
                 ex_style: 0,
-                visible: true,
+                visible,
             })
         }
 

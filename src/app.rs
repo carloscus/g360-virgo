@@ -10,7 +10,6 @@ use crate::ffi::{
     get_window_long_ptr_w, post_quit_message, register_class_w, register_window_message,
     set_window_long_ptr_w, to_wide, translate_message, HINSTANCE, HWND, MSG, WM_DESTROY, WM_HOTKEY,
 };
-use crate::hotkeys::Mods;
 use crate::tray::{MenuState, Tray, WM_TRAYICON};
 use crate::windows::NativeWindow;
 
@@ -51,7 +50,8 @@ impl App {
 
         // Registro inicial de hotkeys (nunca mata el proceso: fix B-05).
         let mut desktops = Desktops::new(os);
-        let failed = register_table_hotkeys(desktops.os_mut(), &table);
+        desktops.set_table(table.clone());
+        let failed = crate::actions::register_all(desktops.os_mut(), &table);
         if !failed.is_empty() {
             let ids: Vec<String> = failed.iter().map(|i| i.to_string()).collect();
             desktops.os_mut().notify(
@@ -225,7 +225,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w_param: usize, l_param
 
     if msg == state.taskbar_created_msg {
         state.tray.recover();
-        let failed = register_table_hotkeys(state.desktops.os_mut(), &state.table);
+        let failed = crate::actions::register_all(state.desktops.os_mut(), &state.table);
         notify_failed_hotkeys(state.desktops.os_mut(), &failed);
         return 0;
     }
@@ -286,20 +286,6 @@ fn publish_window_state(state: &mut WndProcState, hwnd: HWND) {
 /// Limpia el puntero publicado antes de destruir el estado.
 fn clear_window_state(hwnd: HWND) {
     set_window_long_ptr_w(hwnd, crate::ffi::GWL_USERDATA, 0);
-}
-
-/// Registra todos los hotkeys de la tabla; devuelve los ids que fallaron.
-/// (E-01: generico sobre el trait Os, nunca mata el proceso).
-fn register_table_hotkeys<O: Os>(os: &mut O, table: &[ActionSpec]) -> Vec<ActionId> {
-    let mut failed = Vec::new();
-    for spec in table {
-        if let Some(hk) = spec.hotkey {
-            if !os.register_hotkey(spec.id as u32, hk.mods.0 | Mods::NOREPEAT.0, hk.vk) {
-                failed.push(spec.id);
-            }
-        }
-    }
-    failed
 }
 
 /// Notifica los ids que no se pudieron registrar sin interrumpir la app.

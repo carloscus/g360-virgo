@@ -7,8 +7,12 @@ Un solo comando deja el repo listo y verifica que todo este en verde:
 `.\scripts\verify.ps1`
 
 - Stack: rust (cargo)
-- Tests: cargo test
+- Tests: 63 tests (17 unitarios y 46 de integracion), en x64 e i686
 - Build: cargo build --release
+- R1.11: en local se valida automaticamente con `virgo.exe --selftest`
+  (arranque, registro de hotkeys y creacion del icono de bandeja). En CI se
+  ejecuta `verify.ps1 -SkipSmoke` porque el runner no tiene sesion interactiva:
+  alli solo se validan compilacion y arranque.
 
 ## Estructura
 

@@ -173,12 +173,17 @@ pub fn unregister_hotkey(id: i32) -> bool {
 }
 
 /// Realiza `EnumWindows` con un callback seguro. El callback recibe el `hwnd`
-/// y un puntero opaco al estado del usuario (transmitido como `isize`).
+/// y el puntero al closure publicado por esta funcion.
 ///
 /// # Safety
 ///
-/// `callback` debe tolerar que la API invoque el callback en el hilo actual y
-/// `_user_param` no se usa para desreferenciar memoria.
+/// El `user_param` pasado a `EnumWindows` no se usa: esta funcion publica el
+/// closure en un `Box` propio y lo devuelve al trampolin mediante `LPARAM`.
+/// El closure no debe hacer panic al cruzar el limite FFI; el perfil release
+/// usa `panic = "abort"` para que ese error termine el proceso de forma
+///deterministica. El resultado booleano de `EnumWindows` se descarta a proposito:
+/// Win32 devuelve 0 cuando el callback devuelve 0 para detener la enumeracion,
+/// y ese caso ya esta representado por el resultado del callback.
 pub unsafe fn enum_windows<F>(callback: F, _user_param: isize)
 where
     F: FnMut(HWND) -> bool,
@@ -190,14 +195,8 @@ where
     where
         F: FnMut(HWND) -> bool,
     {
-        // unsafe: reconstruimos el closure desde el puntero opaco. Es seguro porque
-        // el mismo EnumWindows que recibe `user_param` lo devuelve al callback.
-        let callback = unsafe { &mut *(l_param as *mut F) };
-        if callback(hwnd) {
-            1
-        } else {
-            0
-        }
+        // unsafe: el LPARAM lo publico EnumWindows con el Box del closure.
+        unsafe { call_window_enum_callback::<F>(hwnd, l_param) }
     }
 
     let boxed = Box::new(callback);
@@ -205,6 +204,7 @@ where
     let result = unsafe { EnumWindows(trampoline::<F>, ptr) };
     // Reconstruimos el Box para liberar la memoria (evitar fuga).
     let _ = unsafe { Box::from_raw(ptr as *mut F) };
+    // `EnumWindows` devuelve 0 si el callback detuvo la enumeracion; no es error.
     let _ = result;
 }
 
@@ -543,4 +543,26 @@ pub fn exit_process(code: u32) {
 /// Convierte una cadena Rust a un buffer UTF-16 nulo-terminado (Vec).
 pub fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Trampolin de `EnumWindows` expuesto para pruebas del contrato FFI.
+/// El `LPARAM` debe apuntar a un closure `FnMut(HWND) -> bool` vivo.
+/// Devuelve 1 para continuar la enumeracion y 0 para detenerla.
+///
+/// # Safety
+///
+/// `l_param` debe apuntar a un `Box<F>` vivo y correctamente alineado. El
+/// llamador debe recuperar ese Box despues de la invocacion.
+pub unsafe fn call_window_enum_callback<F>(hwnd: HWND, l_param: isize) -> i32
+where
+    F: FnMut(HWND) -> bool,
+{
+    // unsafe: el contrato exige que l_param apunte a un Box<F> vivo; el mismo
+    // llamador debe destruirlo luego de la invocacion.
+    let callback = unsafe { &mut *(l_param as *mut F) };
+    if callback(hwnd) {
+        1
+    } else {
+        0
+    }
 }

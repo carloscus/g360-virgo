@@ -48,7 +48,7 @@ impl TrayIcon {
         let cx = system_metrics_cx_sm_icon();
         let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         // E-08/L8: cbSize debe ser el tamanio real del struct en este target.
-        nid.cb_size = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.cb_size = notify_icon_data_size();
         nid.h_wnd = h_wnd;
         nid.u_id = 100;
         nid.u_flags = NIF_ICON | NIF_MESSAGE;
@@ -143,6 +143,11 @@ fn draw_icon(h_dc: HDC, h_bitmap: HBITMAP, h_font: HFONT, text: &[u16]) -> HICON
     create_icon_indirect(&mut icon_info)
 }
 
+/// Tamanio que la app escribe en `NOTIFYICONDATAW.cb_size` para el target actual.
+pub fn notify_icon_data_size() -> u32 {
+    std::mem::size_of::<NOTIFYICONDATAW>() as u32
+}
+
 /// Errores del icono de bandeja.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayError {
@@ -187,6 +192,11 @@ impl Tray {
         self.icon.is_some()
     }
 
+    /// Devuelve el `cb_size` escrito al crear el icono, o 0 si no fue creado.
+    pub fn cb_size_written(&self) -> u32 {
+        self.icon.as_ref().map(|icon| icon.nid.cb_size).unwrap_or(0)
+    }
+
     /// Cambia el digito mostrado en el icono.
     pub fn set_number(&mut self, number: u32) {
         if let Some(ref mut icon) = self.icon {
@@ -223,7 +233,9 @@ impl Tray {
         for d in 1..=4 {
             let label = format!("Escritorio {}", d);
             append_menu_w(menu, MF_STRING, id_counter, &to_wide(&label));
-            items.push((id_counter, ActionId::from_u32(1 + (d - 1) * 4)));
+            let action_id = ActionId::from_u32(1 + (d - 1) * 4)
+                .expect("los ids de escritorio 1..4 son validos");
+            items.push((id_counter, action_id));
             id_counter += 1;
         }
 

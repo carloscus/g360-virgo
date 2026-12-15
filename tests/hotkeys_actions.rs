@@ -283,6 +283,48 @@ fn c6_find_by_hotkey_returns_none_for_absent_hotkey() {
 }
 
 #[test]
+fn c8_menu_ids_are_derived_from_the_table_not_from_a_formula() {
+    use g360_virgo::actions::Action;
+    use g360_virgo::tray::action_id_for;
+
+    let table = default_table();
+
+    // Los ids del menu salen de la tabla: para cada escritorio, la entrada
+    // `SwitchTo(d)` aporta su propio id.
+    for d in 0..4 {
+        let from_table = action_id_for(&table, Action::SwitchTo(d)).expect("SwitchTo presente");
+        let spec = find_by_id(&table, from_table).expect("el id existe en la tabla");
+        assert_eq!(spec.action, Action::SwitchTo(d));
+    }
+
+    // Si la tabla cambia de esquema (se reordena o se renumera), el id del menu
+    // sigue siendo el de la tabla.
+    let mut reordered = default_table();
+    reordered.reverse();
+    for d in 0..4 {
+        let from_table = action_id_for(&reordered, Action::SwitchTo(d)).expect("SwitchTo presente");
+        let spec = find_by_id(&reordered, from_table).expect("el id existe en la tabla");
+        assert_eq!(spec.action, Action::SwitchTo(d));
+    }
+
+    // Las acciones de control tambien salen de la tabla.
+    assert_eq!(
+        action_id_for(&table, Action::Toggle),
+        Some(ActionId::Toggle)
+    );
+    assert_eq!(action_id_for(&table, Action::Quit), Some(ActionId::Quit));
+    assert_eq!(action_id_for(&table, Action::Prev), Some(ActionId::Prev));
+    assert_eq!(action_id_for(&table, Action::Next), Some(ActionId::Next));
+    assert_eq!(action_id_for(&table, Action::Pin), Some(ActionId::Pin));
+
+    // Una accion ausente de la tabla NO inventa un id: devuelve None para que
+    // el menu omita ese item.
+    let mut reduced = default_table();
+    reduced.retain(|spec| spec.action != Action::SwitchTo(2));
+    assert_eq!(action_id_for(&reduced, Action::SwitchTo(2)), None);
+}
+
+#[test]
 fn c7_invalid_ini_hotkey_keeps_default_table_intact() {
     let mut table = default_table();
     let mut config = Config::default();

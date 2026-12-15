@@ -97,16 +97,23 @@ try {
     if ($SkipSmoke) {
         Write-Host '  OMITIDO por -SkipSmoke.'
     } else {
-        $smokeExe = "target\$x64Target\release\virgo.exe"
-        Write-Host "COMANDO: $smokeExe --selftest" -ForegroundColor DarkGray
-        $smokeOutput = & $smokeExe '--selftest' 2>&1 | Out-String
-        $smokeCode = $LASTEXITCODE
-        Write-Host $smokeOutput
-        if ($smokeCode -ne 0) {
-            throw "Fallo: $smokeExe --selftest (exit code $smokeCode)"
-        }
-        if ($smokeOutput -notmatch '(?m)^\s*SELFTEST ok') {
-            throw "Fallo: $smokeExe --selftest no imprimo una linea 'SELFTEST ok'."
+        # Secuencial y NUNCA en paralelo: los hotkeys son GLOBALES, asi que dos
+        # instancias simultaneas se chocarian entre si y darian un falso negativo.
+        $smokeExes = @(
+            "target\$x64Target\release\virgo.exe",
+            "target\$x86Target\release\virgo.exe"
+        )
+        foreach ($smokeExe in $smokeExes) {
+            Write-Host "COMANDO: $smokeExe --selftest" -ForegroundColor DarkGray
+            $smokeOutput = & $smokeExe '--selftest' 2>&1 | Out-String
+            $smokeCode = $LASTEXITCODE
+            Write-Host $smokeOutput
+            if ($smokeCode -ne 0) {
+                throw "Fallo: $smokeExe --selftest (exit code $smokeCode)"
+            }
+            if ($smokeOutput -notmatch '(?m)^\s*SELFTEST ok') {
+                throw "Fallo: $smokeExe --selftest no imprimo una linea 'SELFTEST ok'."
+            }
         }
     }
 

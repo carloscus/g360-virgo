@@ -217,13 +217,14 @@ impl Tray {
 
     /// Muestra el menu contextual y devuelve la accion elegida, o None si se cancelo.
     /// Construido sobre la tabla de acciones (sobrevive a un toggle de pausa).
+    /// Todos los `idCommand` salen de la TABLA: si el esquema de ids cambia,
+    /// el menu sigue siendo coherente con la tabla.
     pub fn show_menu(
         &mut self,
         _hwnd: HWND,
         table: &[crate::actions::ActionSpec],
         state: &MenuState,
     ) -> Option<ActionId> {
-        let _ = table; // el menu usa ids estables de la tabla; los labels son estaticos
         let menu = create_popup_menu();
         if menu == 0 {
             return None;
@@ -232,11 +233,14 @@ impl Tray {
         let mut id_counter: usize = 1000;
         let mut items: Vec<(usize, ActionId)> = Vec::new();
 
-        for d in 1..=4 {
-            let label = format!("Escritorio {}", d);
+        for d in 0..4 {
+            let Some(action_id) = action_id_for(table, crate::actions::Action::SwitchTo(d)) else {
+                // Sin entrada en la tabla: se omite el item en vez de inventar
+                // un id, para que el menu sea consistente con la tabla.
+                continue;
+            };
+            let label = format!("Escritorio {}", d + 1);
             append_menu_w(menu, MF_STRING, id_counter, &to_wide(&label));
-            let action_id = ActionId::from_u32(1 + (d - 1) * 4)
-                .expect("los ids de escritorio 1..4 son validos");
             items.push((id_counter, action_id));
             id_counter += 1;
         }
@@ -244,34 +248,44 @@ impl Tray {
         append_menu_w(menu, MF_SEPARATOR, id_counter, &to_wide(""));
         id_counter += 1;
 
-        append_menu_w(menu, MF_STRING, id_counter, &to_wide("Anterior"));
-        items.push((id_counter, ActionId::Prev));
-        id_counter += 1;
+        if let Some(action_id) = action_id_for(table, crate::actions::Action::Prev) {
+            append_menu_w(menu, MF_STRING, id_counter, &to_wide("Anterior"));
+            items.push((id_counter, action_id));
+            id_counter += 1;
+        }
 
-        append_menu_w(menu, MF_STRING, id_counter, &to_wide("Siguiente"));
-        items.push((id_counter, ActionId::Next));
-        id_counter += 1;
+        if let Some(action_id) = action_id_for(table, crate::actions::Action::Next) {
+            append_menu_w(menu, MF_STRING, id_counter, &to_wide("Siguiente"));
+            items.push((id_counter, action_id));
+            id_counter += 1;
+        }
 
         let pin_label = if state.active_pinned {
             "Desfijar"
         } else {
             "Fijar ventana"
         };
-        append_menu_w(menu, MF_STRING, id_counter, &to_wide(pin_label));
-        items.push((id_counter, ActionId::Pin));
-        id_counter += 1;
+        if let Some(action_id) = action_id_for(table, crate::actions::Action::Pin) {
+            append_menu_w(menu, MF_STRING, id_counter, &to_wide(pin_label));
+            items.push((id_counter, action_id));
+            id_counter += 1;
+        }
 
         let pause_label = if state.hotkeys_enabled {
             "Pausar atajos"
         } else {
             "Activar atajos"
         };
-        append_menu_w(menu, MF_STRING, id_counter, &to_wide(pause_label));
-        items.push((id_counter, ActionId::Toggle));
-        id_counter += 1;
+        if let Some(action_id) = action_id_for(table, crate::actions::Action::Toggle) {
+            append_menu_w(menu, MF_STRING, id_counter, &to_wide(pause_label));
+            items.push((id_counter, action_id));
+            id_counter += 1;
+        }
 
-        append_menu_w(menu, MF_STRING, id_counter, &to_wide("Salir"));
-        items.push((id_counter, ActionId::Quit));
+        if let Some(action_id) = action_id_for(table, crate::actions::Action::Quit) {
+            append_menu_w(menu, MF_STRING, id_counter, &to_wide("Salir"));
+            items.push((id_counter, action_id));
+        }
 
         let (x, y) = get_cursor_pos().map(|p| (p.x, p.y)).unwrap_or((0, 0));
         let chosen = track_popup_menu(
@@ -297,4 +311,17 @@ impl Tray {
         }
         self.icon = None;
     }
+}
+
+/// Busca en la tabla el `ActionId` de una accion concreta.
+/// Devuelve None si la tabla no tiene esa accion: el menu omite el item en
+/// vez de inventar un id.
+pub fn action_id_for(
+    table: &[crate::actions::ActionSpec],
+    action: crate::actions::Action,
+) -> Option<ActionId> {
+    table
+        .iter()
+        .find(|spec| spec.action == action)
+        .map(|spec| spec.id)
 }

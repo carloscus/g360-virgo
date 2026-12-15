@@ -73,7 +73,7 @@ Los ejecutables quedan en:
 
 ## Verificacion
 
-La suite automatizada contiene **65 tests** (17 unitarios y 48 de integracion),
+La suite automatizada contiene **66 tests** (17 unitarios y 49 de integracion),
 ejecutados en los targets x64 e i686.
 
 `.\scripts\verify.ps1` es el comando unico de verificacion del repo. En orden:

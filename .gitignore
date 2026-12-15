@@ -9,11 +9,11 @@
 *.lib
 *.a
 
-# Build output
-build/
-out/
-bin/
-target/
+# Build output (solo en la raiz del repo)
+/build/
+/out/
+/bin/
+/target/
 
 # Editors / IDE
 .vscode/

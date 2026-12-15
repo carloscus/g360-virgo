@@ -1,0 +1,506 @@
+//! Envolunturas seguras sobre las declaraciones FFI de Win32.
+//! Todo el `unsafe` esta confinado a este modulo (y a ffi/structs.rs las declaraciones).
+//! Cada bloque unsafe lleva un comentario explicando por que es necesario.
+
+use crate::ffi::consts::*;
+use crate::ffi::structs::*;
+
+#[link(name = "user32")]
+#[link(name = "gdi32")]
+extern "system" {
+    /// Registra un atajo global de teclado.
+    fn RegisterHotKey(h_wnd: HWND, id: i32, mods: u32, vk: u32) -> i32;
+    /// Libera un atajo global.
+    fn UnregisterHotKey(h_wnd: HWND, id: i32) -> i32;
+    /// Enumerar ventanas de nivel superior.
+    fn EnumWindows(lp_enum_func: WNDENUMPROC, l_param: isize) -> i32;
+    /// Obtener informacion de una ventana (GetWindowInfo es publica de user32).
+    fn GetWindowInfo(h_wnd: HWND, info: *mut WINDOWINFO) -> i32;
+    /// Obtener el ID de proceso y hilo de una ventana.
+    fn GetWindowThreadProcessId(h_wnd: HWND, process_id: *mut u32) -> u32;
+    /// Comprobar si una ventana existe.
+    fn IsWindow(h_wnd: HWND) -> i32;
+    /// Comprobar si una ventana es visible.
+    fn IsWindowVisible(h_wnd: HWND) -> i32;
+    /// Mostrar/ocultar una ventana.
+    fn ShowWindow(h_wnd: HWND, n_cmd_show: i32) -> i32;
+    /// Ventana en primer plano.
+    fn GetForegroundWindow() -> HWND;
+    /// Registrar un mensaje de ventana por nombre (TaskbarCreated).
+    fn RegisterWindowMessageW(lp_string: *const u16) -> u32;
+    /// Cuadro de mensaje modal.
+    fn MessageBoxW(h_wnd: HWND, text: *const u16, caption: *const u16, u_type: u32) -> i32;
+    /// Medidas del sistema.
+    fn GetSystemMetrics(n_index: i32) -> i32;
+    /// Crear mapa de bits compatible.
+    fn CreateCompatibleBitmap(h_dc: HDC, width: i32, height: i32) -> HBITMAP;
+    /// Crear DC compatible.
+    fn CreateCompatibleDC(h_dc: HDC) -> HDC;
+    /// Seleccionar objeto en un DC.
+    fn SelectObject(h_dc: HDC, h_object: isize) -> isize;
+    /// Borrar un objeto GDI.
+    fn DeleteObject(h_object: isize) -> i32;
+    /// Borrar un DC.
+    fn DeleteDC(h_dc: HDC) -> i32;
+    /// Destruir icono.
+    fn DestroyIcon(h_icon: HICON) -> i32;
+    /// Dibujar texto.
+    fn TextOutW(h_dc: HDC, x: i32, y: i32, text: *const u16, count: i32) -> i32;
+    /// Crear fuente.
+    fn CreateFontW(
+        height: i32,
+        width: i32,
+        escapement: i32,
+        orientation: i32,
+        weight: i32,
+        italic: u32,
+        underline: u32,
+        strike_out: u32,
+        charset: u32,
+        out_precision: u32,
+        clip_precision: u32,
+        quality: u32,
+        pitch_and_family: u32,
+        face: *const u16,
+    ) -> HFONT;
+    /// Multiplicar y dividir.
+    fn MulDiv(number: i32, numerator: i32, denominator: i32) -> i32;
+    /// Capacidades de un DC.
+    fn GetDeviceCaps(h_dc: HDC, index: i32) -> i32;
+    /// Color de fondo de un DC.
+    fn SetBkColor(h_dc: HDC, color: u32) -> u32;
+    /// Color de texto de un DC.
+    fn SetTextColor(h_dc: HDC, color: u32) -> u32;
+    /// Poner ventana en primer plano.
+    fn SetForegroundWindow(h_wnd: HWND) -> i32;
+    /// Crear menu emergente.
+    fn CreatePopupMenu() -> isize;
+    /// Agregar entrada a un menu.
+    fn AppendMenuW(h_menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
+    /// Mostrar menu emergente y devolver comando elegido.
+    fn TrackPopupMenu(
+        h_menu: isize,
+        flags: u32,
+        x: i32,
+        y: i32,
+        reserved: i32,
+        h_wnd: HWND,
+        rect: *const RECT,
+    ) -> i32;
+    /// Destruir menu.
+    fn DestroyMenu(h_menu: isize) -> i32;
+    /// Posicion del cursor.
+    fn GetCursorPos(point: *mut POINT) -> i32;
+    /// Postear mensaje de salida.
+    fn PostQuitMessage(exit_code: i32);
+    /// Obtener mensaje de la cola.
+    fn GetMessageW(msg: *mut MSG, h_wnd: HWND, filter_min: u32, filter_max: u32) -> i32;
+    /// Traducir mensaje.
+    fn TranslateMessage(msg: *const MSG) -> i32;
+    /// Despachar mensaje.
+    fn DispatchMessageW(msg: *const MSG) -> i32;
+    /// Crear ventana.
+    fn CreateWindowExW(
+        dw_ex_style: u32,
+        class: *const u16,
+        name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        h_wnd_parent: HWND,
+        h_menu: isize,
+        h_instance: HINSTANCE,
+        param: *mut std::ffi::c_void,
+    ) -> HWND;
+    /// Registrar clase de ventana.
+    fn RegisterClassW(wnd_class: *const WNDCLASSW) -> u16;
+    /// Destruir ventana.
+    fn DestroyWindow(h_wnd: HWND) -> i32;
+    /// DefWindowProcW.
+    fn DefWindowProcW(h_wnd: HWND, msg: u32, w_param: usize, l_param: isize) -> isize;
+    /// Crear icono indirecto.
+    fn CreateIconIndirect(info: *mut ICONINFO) -> HICON;
+    /// Obtener el DC de una ventana.
+    fn GetDC(h_wnd: HWND) -> HDC;
+    /// Liberar un DC de ventana.
+    fn ReleaseDC(h_wnd: HWND, h_dc: HDC) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    /// Terminar proceso (usado solo en la salida normal del message loop).
+    fn ExitProcess(u_exit_code: u32);
+    /// Obtener el handle del modulo actual.
+    fn GetModuleHandleW(module_name: *const u16) -> HINSTANCE;
+}
+
+// Vincula ShellNotifyIconW desde shell32.
+#[link(name = "shell32")]
+unsafe extern "system" {
+    /// Shell_NotifyIconW (shell32).
+    pub fn Shell_NotifyIconW(dw_message: u32, data: *mut NOTIFYICONDATAW) -> i32;
+}
+
+// ---------------------------------------------------------------------------
+// Envoltorios seguros
+// ---------------------------------------------------------------------------
+
+/// Registra un atajo global. Devuelve `true` si tuvo exito.
+pub fn register_hotkey(id: i32, mods: u32, vk: u32) -> bool {
+    // unsafe: llamamos a una API de Win32 cuyo contrato es bien conocido; los
+    // argumentos son valores primitivos validos y el resultado se chequea.
+    unsafe { RegisterHotKey(0, id, mods, vk) != 0 }
+}
+
+/// Libera un atajo global. Devuelve `true` si estaba registrado.
+pub fn unregister_hotkey(id: i32) -> bool {
+    // unsafe: misma razon que register_hotkey.
+    unsafe { UnregisterHotKey(0, id) != 0 }
+}
+
+/// Realiza `EnumWindows` con un callback seguro. El callback recibe el `hwnd`
+/// y un puntero opaco al estado del usuario (transmitido como `isize`).
+///
+/// # Safety
+///
+/// `callback` debe tolerar que la API invoque el callback en el hilo actual y
+/// `_user_param` no se usa para desreferenciar memoria.
+pub unsafe fn enum_windows<F>(callback: F, _user_param: isize)
+where
+    F: FnMut(HWND) -> bool,
+{
+    // unsafe: pasamos un puntero de funcion a Win32. El closure se convierte a
+    // WNDENUMPROC con un solo puntero (documentado en baseline src/virgo.c:227,
+    // fix del cast C-style). El `user_param` viaja sin interprete.
+    extern "system" fn trampoline<F>(hwnd: HWND, l_param: isize) -> i32
+    where
+        F: FnMut(HWND) -> bool,
+    {
+        // unsafe: reconstruimos el closure desde el puntero opaco. Es seguro porque
+        // el mismo EnumWindows que recibe `user_param` lo devuelve al callback.
+        let callback = unsafe { &mut *(l_param as *mut F) };
+        if callback(hwnd) {
+            1
+        } else {
+            0
+        }
+    }
+
+    let boxed = Box::new(callback);
+    let ptr = Box::into_raw(boxed) as isize;
+    let result = unsafe { EnumWindows(trampoline::<F>, ptr) };
+    // Reconstruimos el Box para liberar la memoria (evitar fuga).
+    let _ = unsafe { Box::from_raw(ptr as *mut F) };
+    let _ = result;
+}
+
+/// Obtiene la informacion de una ventana. Devuelve `None` si GetWindowInfo fallo.
+pub fn window_info(hwnd: HWND) -> Option<WINDOWINFO> {
+    // unsafe: GetWindowInfo escribe en una estructura que nosotros inicializamos;
+    // si falla no leemos los campos (fix B-02).
+    let mut info: WINDOWINFO = unsafe { std::mem::zeroed() };
+    info.cb_size = std::mem::size_of::<WINDOWINFO>() as u32;
+    if unsafe { GetWindowInfo(hwnd, &mut info) } != 0 {
+        Some(info)
+    } else {
+        None
+    }
+}
+
+/// Devuelve el ID del hilo/proceso de una ventana. 0 si la ventana no existe.
+pub fn window_thread_process_id(hwnd: HWND) -> u32 {
+    // unsafe: argumento HWND valido; el resultado se usa solo como booleano de vida.
+    unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) }
+}
+
+/// Devuelve `true` si la ventana existe.
+pub fn is_window_alive(hwnd: HWND) -> bool {
+    // unsafe: IsWindow es una consulta pura sin efectos secundarios.
+    unsafe { IsWindow(hwnd) != 0 }
+}
+
+/// Devuelve `true` si la ventana es visible.
+pub fn is_window_visible(hwnd: HWND) -> bool {
+    // unsafe: IsWindowVisible es una consulta pura.
+    unsafe { IsWindowVisible(hwnd) != 0 }
+}
+
+/// Muestra u oculta una ventana.
+pub fn show_window(hwnd: HWND, show: bool) {
+    // unsafe: ShowWindow con un HWND valido y un comando de show documentado.
+    let cmd = if show { SW_SHOW as i32 } else { SW_HIDE as i32 };
+    unsafe { ShowWindow(hwnd, cmd) };
+}
+
+/// Devuelve la ventana en primer plano, si la hay.
+pub fn foreground_window() -> Option<HWND> {
+    // unsafe: GetForegroundWindow no toma argumentos y no falla; devuelve 0 si no hay.
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd == 0 {
+        None
+    } else {
+        Some(hwnd)
+    }
+}
+
+/// Anade/modifica/elimina el icono de bandeja. Devuelve `true` si tuvo exito.
+pub fn shell_notify_icon(message: u32, nid: &mut NOTIFYICONDATAW) -> bool {
+    // unsafe: pasamos un puntero a NOTIFYICONDATAW cuya cb_size ya inicializamos;
+    // Shell_NotifyIconW solo lee/escribe campos propios de la estructura.
+    unsafe { Shell_NotifyIconW(message, nid) != 0 }
+}
+
+/// Registra un mensaje de ventana por nombre (TaskbarCreated). Devuelve el u32 del mensaje.
+pub fn register_window_message(name: &[u16]) -> u32 {
+    // unsafe: pasamos un buffer UTF-16 nulo-terminado que nosotros construimos.
+    unsafe { RegisterWindowMessageW(name.as_ptr()) }
+}
+
+/// Muestra un cuadro de mensaje modal.
+pub fn message_box(text: &[u16], caption: &[u16], r#type: u32) -> i32 {
+    // unsafe: argumentos UTF-16 nulo-terminados construidos por nosotros.
+    unsafe { MessageBoxW(0, text.as_ptr(), caption.as_ptr(), r#type) }
+}
+
+/// Devuelve la anchura del icono pequeno del sistema.
+pub fn system_metrics_cx_sm_icon() -> i32 {
+    // unsafe: GetSystemMetrics consulta el SO sin efectos secundarios.
+    unsafe { GetSystemMetrics(SM_CXSMICON) }
+}
+
+/// Crea un mapa de bits compatible con un DC.
+pub fn create_compatible_bitmap(hdc: HDC, width: i32, height: i32) -> HBITMAP {
+    // unsafe: crea un recurso GDI; el llamador es responsable de liberarlo con DeleteObject.
+    unsafe { CreateCompatibleBitmap(hdc, width, height) }
+}
+
+/// Crea un DC compatible.
+pub fn create_compatible_dc(hdc: HDC) -> HDC {
+    // unsafe: crea un recurso GDI; el llamador lo libera con DeleteDC.
+    unsafe { CreateCompatibleDC(hdc) }
+}
+
+/// Selecciona un objeto en un DC, devolviendo el previo.
+pub fn select_object(hdc: HDC, object: isize) -> isize {
+    // unsafe: operaciones sobre un DC y un objeto GDI validos.
+    unsafe { SelectObject(hdc, object) }
+}
+
+/// Borra un objeto GDI.
+pub fn delete_object(object: isize) -> bool {
+    // unsafe: libera un recurso GDI que el llamador posee.
+    unsafe { DeleteObject(object) != 0 }
+}
+
+/// Borra un DC.
+pub fn delete_dc(hdc: HDC) -> bool {
+    // unsafe: libera un DC que el llamador posee.
+    unsafe { DeleteDC(hdc) != 0 }
+}
+
+/// Destruye un icono.
+pub fn destroy_icon(icon: HICON) -> bool {
+    // unsafe: libera un HICON que el llamador posee.
+    unsafe { DestroyIcon(icon) != 0 }
+}
+
+/// Dibuja texto en un DC.
+pub fn text_out(hdc: HDC, x: i32, y: i32, text: &[u16]) -> bool {
+    // unsafe: escribe texto en un DC valido.
+    unsafe { TextOutW(hdc, x, y, text.as_ptr(), text.len() as i32) != 0 }
+}
+
+/// Crea una fuente logica.
+pub fn create_font_w(face: &[u16], height: i32) -> HFONT {
+    // unsafe: crea un recurso GDI (fuente); se libera con DeleteObject.
+    unsafe { CreateFontW(height, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, face.as_ptr()) }
+}
+
+/// Multiplica y divide (para escalar el tamaño de fuente).
+pub fn mul_div(number: i32, numerator: i32, denominator: i32) -> i32 {
+    // unsafe: aritmetica pura sobre enteros, sin efectos secundarios.
+    unsafe { MulDiv(number, numerator, denominator) }
+}
+
+/// Obtiene capacidades de un DC.
+pub fn get_device_caps(hdc: HDC, index: i32) -> i32 {
+    // unsafe: consulta pura de un DC valido.
+    unsafe { GetDeviceCaps(hdc, index) }
+}
+
+/// Establece el color de fondo de un DC.
+pub fn set_bk_color(hdc: HDC, color: u32) -> u32 {
+    // unsafe: establece atributo de un DC valido.
+    unsafe { SetBkColor(hdc, color) }
+}
+
+/// Establece el color de texto de un DC.
+pub fn set_text_color(hdc: HDC, color: u32) -> u32 {
+    // unsafe: establece atributo de un DC valido.
+    unsafe { SetTextColor(hdc, color) }
+}
+
+/// Pone una ventana en primer plano.
+pub fn set_foreground_window(hwnd: HWND) -> bool {
+    // unsafe: operacion sobre una ventana existente.
+    unsafe { SetForegroundWindow(hwnd) != 0 }
+}
+
+/// Crea un menu emergente.
+pub fn create_popup_menu() -> isize {
+    // unsafe: crea un recurso de menu; se libera con DestroyMenu.
+    unsafe { CreatePopupMenu() }
+}
+
+/// Agrega una entrada a un menu.
+pub fn append_menu_w(menu: isize, flags: u32, id: usize, text: &[u16]) -> bool {
+    // unsafe: escribe en un menu creado por nosotros.
+    unsafe { AppendMenuW(menu, flags, id, text.as_ptr()) != 0 }
+}
+
+/// Muestra un menu emergente y devuelve el comando elegido (0 si se cancela).
+pub fn track_popup_menu(menu: isize, flags: u32, x: i32, y: i32, hwnd: HWND) -> i32 {
+    // unsafe: muestra un menu y bloquea hasta que el usuario elija.
+    unsafe { TrackPopupMenu(menu, flags, x, y, 0, hwnd, std::ptr::null()) }
+}
+
+/// Destruye un menu.
+pub fn destroy_menu(menu: isize) -> bool {
+    // unsafe: libera un recurso de menu.
+    unsafe { DestroyMenu(menu) != 0 }
+}
+
+/// Obtiene la posicion del cursor.
+pub fn get_cursor_pos() -> Option<POINT> {
+    // unsafe: escribe en una POINT que nosotros inicializamos.
+    let mut pt = POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut pt) } != 0 {
+        Some(pt)
+    } else {
+        None
+    }
+}
+
+/// Publica un mensaje de salida en el hilo actual.
+pub fn post_quit_message(exit_code: i32) {
+    // unsafe: operaciones sobre la cola de mensajes del hilo.
+    unsafe { PostQuitMessage(exit_code) }
+}
+
+/// Obtiene el siguiente mensaje de la cola. Devuelve false si es WM_QUIT.
+// clippy::not_unsafe_ptr_arg_deref: `msg` es el puntero crudo de Win32; esta
+// funcion mantiene el contrato de la API de mensajes dentro de la capa FFI.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn get_message_w(msg: *mut MSG, hwnd: HWND) -> bool {
+    // unsafe: rellena una MSG con el siguiente mensaje de la cola.
+    unsafe { GetMessageW(msg, hwnd, 0, 0) != 0 }
+}
+
+/// Traduce un mensaje (teclas).
+// clippy::not_unsafe_ptr_arg_deref: `msg` es el puntero crudo de Win32; esta
+// funcion mantiene el contrato de la API de mensajes dentro de la capa FFI.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn translate_message(msg: *const MSG) -> i32 {
+    // unsafe: operaciones sobre una MSG valida.
+    unsafe { TranslateMessage(msg) }
+}
+
+/// Despacha un mensaje a su procedimiento de ventana.
+// clippy::not_unsafe_ptr_arg_deref: `msg` es el puntero crudo de Win32; esta
+// funcion mantiene el contrato de la API de mensajes dentro de la capa FFI.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn dispatch_message_w(msg: *const MSG) -> i32 {
+    // unsafe: llama al WndProc de la ventana destino.
+    unsafe { DispatchMessageW(msg) }
+}
+
+/// Crea una ventana con clase y nombre dados.
+// clippy::too_many_arguments: la firma replica los parametros de CreateWindowExW
+// exigidos por la API de Win32; alterar su numero rompria el contrato de la FFI.
+#[allow(clippy::too_many_arguments)]
+pub fn create_window_ex_w(
+    ex_style: u32,
+    class: &[u16],
+    name: &[u16],
+    style: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    parent: HWND,
+    menu: isize,
+    instance: HINSTANCE,
+) -> HWND {
+    // unsafe: crea una ventana real; el llamador la destruye con DestroyWindow.
+    unsafe {
+        CreateWindowExW(
+            ex_style,
+            class.as_ptr(),
+            name.as_ptr(),
+            style,
+            x,
+            y,
+            w,
+            h,
+            parent,
+            menu,
+            instance,
+            std::ptr::null_mut(),
+        )
+    }
+}
+
+/// Registra una clase de ventana.
+pub fn register_class_w(wnd_class: &WNDCLASSW) -> u16 {
+    // unsafe: registra una clase con punteros a cadenas estaticas.
+    unsafe { RegisterClassW(wnd_class) }
+}
+
+/// Destruye una ventana.
+pub fn destroy_window(hwnd: HWND) -> bool {
+    // unsafe: destruye una ventana que el llamador posee.
+    unsafe { DestroyWindow(hwnd) != 0 }
+}
+
+/// Procedimiento de ventana por defecto.
+pub fn def_window_proc_w(hwnd: HWND, msg: u32, w_param: usize, l_param: isize) -> isize {
+    // unsafe: reenvia un mensaje a Win32.
+    unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
+}
+
+/// Crea un icono indirecto desde una estructura ICONINFO inicializada.
+pub fn create_icon_indirect(info: &mut ICONINFO) -> HICON {
+    // unsafe: Win32 lee la estructura ICONINFO durante la llamada.
+    unsafe { CreateIconIndirect(info) }
+}
+
+/// Obtiene el contexto de dispositivo de una ventana.
+pub fn get_dc(h_wnd: HWND) -> HDC {
+    // unsafe: GetDC requiere un HWND valido y devuelve un DC a liberar.
+    unsafe { GetDC(h_wnd) }
+}
+
+/// Libera un contexto de dispositivo obtenido con `get_dc`.
+pub fn release_dc(h_wnd: HWND, h_dc: HDC) -> bool {
+    // unsafe: libera el DC asociado a la ventana indicada.
+    unsafe { ReleaseDC(h_wnd, h_dc) != 0 }
+}
+
+/// Obtiene el handle del modulo actual (exe).
+pub fn get_module_handle() -> HINSTANCE {
+    // unsafe: GetModuleHandleW(NULL) devuelve el handle del modulo actual.
+    unsafe { GetModuleHandleW(std::ptr::null()) }
+}
+
+/// Termina el proceso con el codigo dado (salida normal de la app).
+pub fn exit_process(code: u32) {
+    // unsafe: termina el proceso; solo se usa al salir del message loop.
+    unsafe { ExitProcess(code) };
+}
+
+/// Convierte una cadena Rust a un buffer UTF-16 nulo-terminado (Vec).
+pub fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}

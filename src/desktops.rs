@@ -1,0 +1,563 @@
+//! Logica de escritorios virtuales sobre un trait `Os` inyectable.
+//! La app usa `RealOs` (capa FFI); los tests usan un fake.
+//! Reemplaza `virgo_update`, `virgo_move_to_desk`, `virgo_go_to_desk` y
+//! `virgo_toggle_hotkeys` de baseline src/virgo.c:206-298.
+
+use std::collections::HashSet;
+
+use crate::actions::{Action, ActionId};
+use crate::ffi::consts::{MB_ICONEXCLAMATION, MB_OK};
+use crate::ffi::{
+    enum_windows, foreground_window, is_window_alive, is_window_visible, message_box,
+    register_hotkey as ffi_register_hotkey, show_window, to_wide,
+    unregister_hotkey as ffi_unregister_hotkey, window_info, VK_1, VK_2, VK_3, VK_4, VK_NUMPAD1,
+    VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4,
+};
+use crate::hotkeys::Mods;
+use crate::windows::{NativeWindow, WindowList};
+
+/// Implementacion real de `Os` sobre las API de Win32 (capa FFI).
+/// Es la unica implementacion que usa unsafe fuera de ffi/safe (a traves de ffi::safe).
+pub struct RealOs;
+
+impl RealOs {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for RealOs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Os for RealOs {
+    fn enum_top_level_windows(&self, out: &mut Vec<NativeWindow>) {
+        // unsafe: pasamos un closure a EnumWindows (documentado en ffi::safe::enum_windows).
+        unsafe {
+            enum_windows(
+                |hwnd| {
+                    out.push(hwnd);
+                    true
+                },
+                0,
+            );
+        }
+    }
+
+    fn window_info(&self, hwnd: NativeWindow) -> Option<WindowInfo> {
+        window_info(hwnd).map(|wi| WindowInfo {
+            style: wi.dw_style,
+            ex_style: wi.dw_ex_style,
+            visible: (wi.dw_style & crate::ffi::consts::WS_VISIBLE) != 0,
+        })
+    }
+
+    fn is_window_alive(&self, hwnd: NativeWindow) -> bool {
+        is_window_alive(hwnd)
+    }
+
+    fn is_window_visible(&self, hwnd: NativeWindow) -> bool {
+        is_window_visible(hwnd)
+    }
+
+    fn foreground_window(&self) -> Option<NativeWindow> {
+        foreground_window()
+    }
+
+    fn show_window(&mut self, hwnd: NativeWindow, show: bool) {
+        show_window(hwnd, show);
+    }
+
+    fn set_tray_number(&mut self, _number: u32) {
+        // El icono de bandeja lo gestiona `Tray` directamente desde app.rs;
+        // aqui es un no-op (fachada mantenida para que el fake sea testeable).
+    }
+
+    fn notify(&mut self, title: &str, body: &str) {
+        let _ = message_box(&to_wide(title), &to_wide(body), MB_ICONEXCLAMATION | MB_OK);
+    }
+
+    fn register_hotkey(&mut self, id: u32, mods: u32, vk: u32) -> bool {
+        ffi_register_hotkey(id as i32, mods, vk)
+    }
+
+    fn unregister_hotkey(&mut self, id: u32) -> bool {
+        ffi_unregister_hotkey(id as i32)
+    }
+}
+
+pub const NUM_DESKTOPS: usize = crate::NUM_DESKTOPS;
+
+/// Frontera con el SO: operaciones primitivas observables. Toda la decision
+/// (que es una ventana valida, si esta fijada, que escritorio aplicar) vive
+/// en `Desktops`, no aqui.
+pub trait Os {
+    /// Enumera ventanas de nivel superior (todas las candidatas).
+    fn enum_top_level_windows(&self, out: &mut Vec<NativeWindow>);
+    /// Informacion de una ventana; None si GetWindowInfo fallo (fix B-02).
+    fn window_info(&self, hwnd: NativeWindow) -> Option<WindowInfo>;
+    /// `true` si la ventana existe (GetWindowThreadProcessId != 0).
+    fn is_window_alive(&self, hwnd: NativeWindow) -> bool;
+    /// `true` si la ventana es visible.
+    fn is_window_visible(&self, hwnd: NativeWindow) -> bool;
+    /// Ventana en primer plano.
+    fn foreground_window(&self) -> Option<NativeWindow>;
+    /// Muestra u oculta una ventana.
+    fn show_window(&mut self, hwnd: NativeWindow, show: bool);
+    /// Actualiza el numero mostrado en el icono de bandeja.
+    fn set_tray_number(&mut self, number: u32);
+    /// Notifica al usuario (tooltip / mensaje). Observable en tests.
+    fn notify(&mut self, title: &str, body: &str);
+    /// Registra un atajo global. `false` si estaba ocupado (fix B-05: nunca mata el proceso).
+    fn register_hotkey(&mut self, id: u32, mods: u32, vk: u32) -> bool;
+    /// Libera un atajo global.
+    fn unregister_hotkey(&mut self, id: u32) -> bool;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WindowInfo {
+    pub style: u32,
+    pub ex_style: u32,
+    pub visible: bool,
+}
+
+/// Estado de escritorios. Generico sobre `O: Os` para poder testear con un fake.
+pub struct Desktops<O: Os> {
+    os: O,
+    pub current: usize,
+    pub paused: bool,
+    pinned: HashSet<NativeWindow>,
+    desks: [WindowList; NUM_DESKTOPS],
+}
+
+impl<O: Os> Desktops<O> {
+    pub fn new(os: O) -> Self {
+        Self {
+            os,
+            current: 0,
+            paused: false,
+            pinned: HashSet::new(),
+            desks: std::array::from_fn(|_| WindowList::new()),
+        }
+    }
+
+    pub fn current(&self) -> usize {
+        self.current
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Conmuta la pausa. Cuando se pausa se desregistran los atajos de escritorio;
+    /// cuando se reanuda se registran de nuevo y se reportan fallos.
+    /// (E-02: API explicita de pausa, coordenada con register_all / unregister_all).
+    pub fn toggle_pause(&mut self) -> bool {
+        self.paused = !self.paused;
+        if self.paused {
+            self.unregister_desktop_hotkeys();
+        } else {
+            let failed = self.register_desktop_hotkeys();
+            if !failed.is_empty() {
+                let ids: Vec<String> = failed.iter().map(|i| i.to_string()).collect();
+                self.os.notify(
+                    "Virgo",
+                    &format!("Hotkeys sin registrar: {}", ids.join(", ")),
+                );
+            }
+        }
+        self.paused
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        if paused != self.paused {
+            self.paused = paused;
+            if paused {
+                self.unregister_desktop_hotkeys();
+            } else {
+                let failed = self.register_desktop_hotkeys();
+                if !failed.is_empty() {
+                    let ids: Vec<String> = failed.iter().map(|i| i.as_u32().to_string()).collect();
+                    self.os.notify(
+                        "Virgo",
+                        &format!("Hotkeys sin registrar: {}", ids.join(", ")),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Refresca: elimina muertas de todos los escritorios, no-visibles del actual,
+    /// y agrega solo las ventanas nuevas (no en ningun escritorio ni en pinned).
+    /// (E-10: alcance de refresh).
+    pub fn refresh(&mut self) {
+        // 1. Eliminar muertas de todos los escritorios.
+        for desk in self.desks.iter_mut() {
+            desk.remove_dead(|hwnd| !self.os.is_window_alive(hwnd));
+        }
+
+        // 2. Solo en el escritorio actual: eliminar ventanas no visibles.
+        let current = self.current;
+        self.desks[current].remove_dead(|hwnd| !self.os.is_window_visible(hwnd));
+
+        // 3. Enumerar y agregar solo las nuevas (no en ningun escritorio ni pinned).
+        let mut en_escritorios: HashSet<NativeWindow> = HashSet::new();
+        for desk in self.desks.iter() {
+            for &hwnd in desk.as_slice() {
+                en_escritorios.insert(hwnd);
+            }
+        }
+        for &hwnd in self.pinned.iter() {
+            en_escritorios.insert(hwnd);
+        }
+
+        let mut candidatas = Vec::new();
+        self.os.enum_top_level_windows(&mut candidatas);
+        for hwnd in candidatas {
+            if !self.is_valid_window(hwnd) {
+                continue;
+            }
+            if en_escritorios.contains(&hwnd) {
+                continue;
+            }
+            // baseline src/virgo.c:202: se agrega al escritorio actual.
+            self.desks[current].add(hwnd);
+        }
+    }
+
+    /// `true` si la ventana es valida para ser gestionada (regla E-09 exacta).
+    fn is_valid_window(&self, hwnd: NativeWindow) -> bool {
+        // baseline src/virgo.c:173: valida = visible && no toolwindow.
+        let Some(info) = self.os.window_info(hwnd) else {
+            return false;
+        };
+        (info.style & crate::ffi::consts::WS_VISIBLE) != 0
+            && (info.ex_style & crate::ffi::consts::WS_EX_TOOLWINDOW) == 0
+    }
+
+    /// Mueve la ventana activa al escritorio destino (ocultandola).
+    /// Reemplaza `virgo_move_to_desk` de baseline src/virgo.c:272-286.
+    pub fn move_active_to(&mut self, desk: usize) {
+        if desk >= NUM_DESKTOPS {
+            return; // fuera de rango: se ignora sin efecto (D5/D6)
+        }
+        if self.current == desk {
+            return;
+        }
+        self.refresh();
+        let Some(hwnd) = self.os.foreground_window() else {
+            return;
+        };
+        if !self.is_valid_window(hwnd) {
+            return; // ventana no valida: no se mueve ni oculta (D6)
+        }
+        self.desks[self.current].remove(hwnd);
+        self.desks[desk].add(hwnd);
+        self.os.show_window(hwnd, false);
+    }
+
+    /// Cambia al escritorio destino. `go_to(current)` es no-op (D5).
+    /// Reemplaza `virgo_go_to_desk` de baseline src/virgo.c:288-298.
+    pub fn go_to(&mut self, desk: usize) {
+        if desk >= NUM_DESKTOPS {
+            return; // fuera de rango: se ignora (D5)
+        }
+        if self.current == desk {
+            return; // no-op: cero llamadas a show_window, cero side effects (D5, E-10)
+        }
+        self.refresh();
+        // Ocultar todas las ventanas del escritorio anterior y mostrar las del nuevo.
+        // Copiamos los HWND (son Copy) para no mantener un borrow de `self` mientras
+        // llamamos a `show_window` (que necesita `&mut self`).
+        let anterior: Vec<NativeWindow> = self.desks[self.current].as_slice().to_vec();
+        let nuevo: Vec<NativeWindow> = self.desks[desk].as_slice().to_vec();
+        for hwnd in anterior {
+            self.os.show_window(hwnd, false);
+        }
+        for hwnd in &nuevo {
+            self.os.show_window(*hwnd, true);
+        }
+        // Las ventanas fijadas nunca se ocultan (E-03).
+        self.current = desk;
+        self.os.set_tray_number((desk + 1) as u32);
+    }
+
+    /// Escritorio anterior (con wrap). Respeta la pausa (D7).
+    pub fn go_prev(&mut self) {
+        if self.paused {
+            return;
+        }
+        let next = if self.current == 0 {
+            NUM_DESKTOPS - 1
+        } else {
+            self.current - 1
+        };
+        self.go_to(next);
+    }
+
+    /// Escritorio siguiente (con wrap). Respeta la pausa (D7).
+    pub fn go_next(&mut self) {
+        if self.paused {
+            return;
+        }
+        let next = (self.current + 1) % NUM_DESKTOPS;
+        self.go_to(next);
+    }
+
+    /// Fija/desfija la ventana activa. Una ventana fijada vive solo en `pinned`,
+    /// no en ningun WindowList de escritorio, y se muestra en todos (E-03).
+    pub fn toggle_pin_active(&mut self) {
+        self.refresh();
+        let Some(hwnd) = self.os.foreground_window() else {
+            return;
+        };
+        if !self.is_valid_window(hwnd) {
+            return;
+        }
+        if self.pinned.contains(&hwnd) {
+            self.pinned.remove(&hwnd);
+            // la ventana vuelve a su escritorio actual (si estaba en uno)
+            if !self.desks[self.current].contains(hwnd) {
+                // no la re-agregamos automaticamente: sigue donde estaba
+            }
+        } else {
+            // quitarla de cualquier escritorio y ponerla en pinned
+            for desk in self.desks.iter_mut() {
+                desk.remove(hwnd);
+            }
+            self.pinned.insert(hwnd);
+        }
+    }
+
+    /// `true` si la ventana esta fijada (E-11).
+    pub fn is_pinned(&self, hwnd: NativeWindow) -> bool {
+        self.pinned.contains(&hwnd)
+    }
+
+    /// Ventanas fijadas (E-11).
+    pub fn pinned_windows(&self) -> impl Iterator<Item = NativeWindow> + '_ {
+        self.pinned.iter().copied()
+    }
+
+    /// Ventanas de un escritorio (sin las fijadas).
+    pub fn windows_of(&self, desk: usize) -> &[NativeWindow] {
+        if desk < NUM_DESKTOPS {
+            self.desks[desk].as_slice()
+        } else {
+            &[]
+        }
+    }
+
+    /// Acceso al `Os` subyacente (necesario para registrar hotkeys desde app.rs).
+    pub fn os_mut(&mut self) -> &mut O {
+        &mut self.os
+    }
+
+    /// Ventanas visibles en un escritorio: union de `desks[desk]` y `pinned`,
+    /// escritorio primero, fijadas al final, sin duplicados (E-03).
+    pub fn visible_on(&self, desk: usize) -> impl Iterator<Item = NativeWindow> + '_ {
+        let desk_windows: Vec<NativeWindow> = if desk < NUM_DESKTOPS {
+            self.desks[desk].as_slice().to_vec()
+        } else {
+            Vec::new()
+        };
+        let pinned: Vec<NativeWindow> = self.pinned.iter().copied().collect();
+        let mut seen: HashSet<NativeWindow> = HashSet::new();
+        desk_windows
+            .into_iter()
+            .chain(pinned)
+            .filter(move |hwnd| seen.insert(*hwnd))
+    }
+
+    // --- registro de hotkeys de escritorio (E-01) ---
+
+    fn register_desktop_hotkeys(&mut self) -> Vec<ActionId> {
+        let mut failed = Vec::new();
+        // Switch y Move de la fila superior y del numerico, por id estable.
+        let registrations: Vec<(u32, u32, u32)> = vec![
+            (
+                ActionId::Switch1 as u32,
+                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_1,
+            ),
+            (
+                ActionId::Switch1Numpad as u32,
+                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_NUMPAD1,
+            ),
+            (
+                ActionId::Move1 as u32,
+                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_1,
+            ),
+            (
+                ActionId::Move1Numpad as u32,
+                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_NUMPAD1,
+            ),
+            (
+                ActionId::Switch2 as u32,
+                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_2,
+            ),
+            (
+                ActionId::Switch2Numpad as u32,
+                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_NUMPAD2,
+            ),
+            (
+                ActionId::Move2 as u32,
+                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_2,
+            ),
+            (
+                ActionId::Move2Numpad as u32,
+                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_NUMPAD2,
+            ),
+            (
+                ActionId::Switch3 as u32,
+                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_3,
+            ),
+            (
+                ActionId::Switch3Numpad as u32,
+                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_NUMPAD3,
+            ),
+            (
+                ActionId::Move3 as u32,
+                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_3,
+            ),
+            (
+                ActionId::Move3Numpad as u32,
+                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_NUMPAD3,
+            ),
+            (
+                ActionId::Switch4 as u32,
+                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_4,
+            ),
+            (
+                ActionId::Switch4Numpad as u32,
+                Mods::ALT.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_NUMPAD4,
+            ),
+            (
+                ActionId::Move4 as u32,
+                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_4,
+            ),
+            (
+                ActionId::Move4Numpad as u32,
+                Mods::CONTROL.0 | crate::hotkeys::Mods::NOREPEAT.0,
+                VK_NUMPAD4,
+            ),
+        ];
+        for (id, mods, vk) in registrations {
+            if !self.os.register_hotkey(id, mods, vk) {
+                failed.push(ActionId::from_u32(id));
+            }
+        }
+        failed
+    }
+
+    /// Libera todos los hotkeys de escritorio (lista fija, ids estables de la tabla).
+    /// Usado al entrar en pausa y al salir de la app (E-02).
+    fn unregister_desktop_hotkeys(&mut self) {
+        for id in [
+            ActionId::Switch1 as u32,
+            ActionId::Switch1Numpad as u32,
+            ActionId::Move1 as u32,
+            ActionId::Move1Numpad as u32,
+            ActionId::Switch2 as u32,
+            ActionId::Switch2Numpad as u32,
+            ActionId::Move2 as u32,
+            ActionId::Move2Numpad as u32,
+            ActionId::Switch3 as u32,
+            ActionId::Switch3Numpad as u32,
+            ActionId::Move3 as u32,
+            ActionId::Move3Numpad as u32,
+            ActionId::Switch4 as u32,
+            ActionId::Switch4Numpad as u32,
+            ActionId::Move4 as u32,
+            ActionId::Move4Numpad as u32,
+        ] {
+            let _ = self.os.unregister_hotkey(id);
+        }
+    }
+}
+
+/// Accion de escritorio (resultado de ejecutar una accion de la tabla).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeskAction {
+    SwitchTo(usize),
+    MoveActiveTo(usize),
+    Prev,
+    Next,
+    Pin,
+    Toggle,
+    Quit,
+}
+
+impl From<crate::actions::Action> for DeskAction {
+    fn from(a: crate::actions::Action) -> Self {
+        match a {
+            crate::actions::Action::SwitchTo(d) => DeskAction::SwitchTo(d),
+            crate::actions::Action::MoveActiveTo(d) => DeskAction::MoveActiveTo(d),
+            crate::actions::Action::Prev => DeskAction::Prev,
+            crate::actions::Action::Next => DeskAction::Next,
+            crate::actions::Action::Pin => DeskAction::Pin,
+            crate::actions::Action::Toggle => DeskAction::Toggle,
+            crate::actions::Action::Quit => DeskAction::Quit,
+        }
+    }
+}
+
+/// Resultado de ejecutar una accion sobre el estado de escritorios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeskResult {
+    /// Se ejecuto la accion normalmente.
+    Ok,
+    /// La app debe salir (accion Quit).
+    Quit,
+}
+
+/// Ejecuta una accion de escritorio sobre `Desktops`. Devuelve si la app debe salir.
+pub fn execute_action<O: Os>(desktops: &mut Desktops<O>, action: Action) -> DeskResult {
+    match action {
+        Action::SwitchTo(d) => {
+            if d < NUM_DESKTOPS {
+                desktops.go_to(d);
+            }
+            DeskResult::Ok
+        }
+        Action::MoveActiveTo(d) => {
+            if d < NUM_DESKTOPS {
+                desktops.move_active_to(d);
+            }
+            DeskResult::Ok
+        }
+        Action::Prev => {
+            desktops.go_prev();
+            DeskResult::Ok
+        }
+        Action::Next => {
+            desktops.go_next();
+            DeskResult::Ok
+        }
+        Action::Pin => {
+            desktops.toggle_pin_active();
+            DeskResult::Ok
+        }
+        Action::Toggle => {
+            desktops.toggle_pause();
+            DeskResult::Ok
+        }
+        Action::Quit => DeskResult::Quit,
+    }
+}

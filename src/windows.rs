@@ -85,6 +85,11 @@ impl WindowList {
     pub fn clear(&mut self) {
         self.items.clear();
     }
+
+    /// Capacidad reservada del contenedor.
+    pub fn capacity(&self) -> usize {
+        self.items.capacity()
+    }
 }
 
 impl Default for WindowList {

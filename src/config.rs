@@ -24,7 +24,7 @@ pub fn parse_ini(text: &str) -> Config {
     let mut in_hotkeys = false;
 
     for raw_line in text.lines() {
-        let line = raw_line.trim();
+        let line = raw_line.trim().trim_start_matches('\u{feff}').trim();
 
         // Ignorar vacias y comentarios (; y #).
         if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
@@ -72,11 +72,18 @@ pub fn resolve(text: &str) -> Config {
     let parsed = parse_ini(text);
     let mut hotkeys = defaults().hotkeys;
     for (key, value) in parsed.hotkeys {
-        // Validacion ligera: la clave debe ser conocida y el valor parseable.
-        // El parseo real del valor se hace al mergear en la tabla de acciones.
-        hotkeys.insert(key, value);
+        // Solo se aceptan claves de acciones conocidas y atajos parseables.
+        if is_known_hotkey_key(&key) && crate::hotkeys::parse_hotkey(&value).is_ok() {
+            hotkeys.insert(key, value);
+        }
     }
     Config { hotkeys }
+}
+
+fn is_known_hotkey_key(key: &str) -> bool {
+    crate::actions::default_table()
+        .iter()
+        .any(|spec| spec.key == key)
 }
 
 /// Ruta efectiva del archivo de configuracion: %APPDATA%\g360-virgo\config.ini.
@@ -119,16 +126,14 @@ mod tests {
     fn invalid_lines_ignored() {
         let text = "linea sin igual\n[otra_seccion]\nfoo=bar\nswitch_1 =\nswitch_2=invalido\n";
         let cfg = resolve(text);
-        // la clave invalida se guarda tal cual (el merge decide si es parseable)
-        assert!(cfg.hotkeys.contains_key("foo"));
+        assert_eq!(cfg, defaults());
     }
 
     #[test]
     fn invented_key_ignored_at_resolve() {
-        // resolve no filtra claves desconocidas; el merge en la tabla sí las ignora.
         let text = "foo=bar\n";
         let cfg = resolve(text);
-        assert_eq!(cfg.hotkeys.get("foo"), Some(&"bar".to_string()));
+        assert_eq!(cfg, defaults());
     }
 
     #[test]

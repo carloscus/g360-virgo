@@ -373,7 +373,9 @@ impl<O: Os> Desktops<O> {
 
     // --- registro de hotkeys de escritorio (E-01) ---
 
-    fn register_desktop_hotkeys(&mut self) -> Vec<ActionId> {
+    /// Registra los atajos de escritorio y devuelve los ids que no se pudieron
+    /// registrar. Nunca termina el proceso ante un fallo de registro.
+    pub fn register_desktop_hotkeys(&mut self) -> Vec<ActionId> {
         let mut failed = Vec::new();
         // Switch y Move de la fila superior y del numerico, por id estable.
         let registrations: Vec<(u32, u32, u32)> = vec![
@@ -559,5 +561,93 @@ pub fn execute_action<O: Os>(desktops: &mut Desktops<O>, action: Action) -> Desk
             DeskResult::Ok
         }
         Action::Quit => DeskResult::Quit,
+    }
+}
+
+/// Fake de [`Os`] para tests. No se usa en produccion.
+pub mod fake {
+    use super::{Os, WindowInfo};
+    use crate::windows::NativeWindow;
+
+    /// Implementacion de [`Os`] en memoria, para tests.
+    #[derive(Debug, Default)]
+    pub struct FakeOs {
+        /// Ventanas que devuelve `enum_top_level_windows`.
+        pub windows: Vec<NativeWindow>,
+        /// Ventanas que `is_window_alive` reporta como muertas.
+        pub dead: Vec<NativeWindow>,
+        /// Ventanas visibles (por defecto, todas las de `windows`).
+        pub visible: Vec<NativeWindow>,
+        /// Ventana en primer plano.
+        pub foreground: Option<NativeWindow>,
+        /// Ids de hotkey que `register_hotkey` debe rechazar.
+        pub failing_hotkeys: Vec<u32>,
+        /// Ids de hotkey registrados con exito.
+        pub registered: Vec<u32>,
+        /// Llamadas a `show_window` registradas como (hwnd, show).
+        pub shown: Vec<(NativeWindow, bool)>,
+        /// Ultimo numero de bandeja.
+        pub tray_number: u32,
+        /// Notificaciones emitidas.
+        pub notifications: Vec<(String, String)>,
+    }
+
+    impl FakeOs {
+        /// Crea un fake sin ventanas.
+        pub fn new() -> Self {
+            Self::default()
+        }
+    }
+
+    impl Os for FakeOs {
+        fn enum_top_level_windows(&self, out: &mut Vec<NativeWindow>) {
+            out.extend_from_slice(&self.windows);
+        }
+
+        fn window_info(&self, _hwnd: NativeWindow) -> Option<WindowInfo> {
+            Some(WindowInfo {
+                style: 0x1000_0000,
+                ex_style: 0,
+                visible: true,
+            })
+        }
+
+        fn is_window_alive(&self, hwnd: NativeWindow) -> bool {
+            !self.dead.contains(&hwnd)
+        }
+
+        fn is_window_visible(&self, hwnd: NativeWindow) -> bool {
+            self.visible.contains(&hwnd)
+        }
+
+        fn foreground_window(&self) -> Option<NativeWindow> {
+            self.foreground
+        }
+
+        fn show_window(&mut self, hwnd: NativeWindow, show: bool) {
+            self.shown.push((hwnd, show));
+        }
+
+        fn set_tray_number(&mut self, number: u32) {
+            self.tray_number = number;
+        }
+
+        fn notify(&mut self, title: &str, body: &str) {
+            self.notifications
+                .push((title.to_string(), body.to_string()));
+        }
+
+        fn register_hotkey(&mut self, id: u32, _mods: u32, _vk: u32) -> bool {
+            if self.failing_hotkeys.contains(&id) {
+                return false;
+            }
+            self.registered.push(id);
+            true
+        }
+
+        fn unregister_hotkey(&mut self, id: u32) -> bool {
+            self.registered.retain(|&x| x != id);
+            true
+        }
     }
 }

@@ -60,8 +60,46 @@ pub fn parse_ini(text: &str) -> Config {
 
 /// Defaults completos de la app (coinciden con `default_table()` en acciones).
 pub fn defaults() -> Config {
-    Config {
-        hotkeys: BTreeMap::new(), // los defaults de atajos viven en actions::default_table
+    let mut hotkeys = BTreeMap::new();
+    for spec in crate::actions::default_table() {
+        if let Some(hk) = spec.hotkey {
+            hotkeys.insert(spec.key.to_string(), format_hotkey(hk));
+        }
+    }
+    Config { hotkeys }
+}
+
+/// Representa un atajo como texto canonico `mod+mod+vk`.
+fn format_hotkey(hk: crate::hotkeys::Hotkey) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if hk.mods.contains(crate::hotkeys::Mods::CONTROL) {
+        parts.push("ctrl".to_string());
+    }
+    if hk.mods.contains(crate::hotkeys::Mods::ALT) {
+        parts.push("alt".to_string());
+    }
+    if hk.mods.contains(crate::hotkeys::Mods::SHIFT) {
+        parts.push("shift".to_string());
+    }
+    if hk.mods.contains(crate::hotkeys::Mods::WIN) {
+        parts.push("win".to_string());
+    }
+    parts.push(vk_name(hk.vk));
+    parts.join("+")
+}
+
+/// Nombre canonico de una tecla virtual para los atajos por defecto.
+fn vk_name(vk: u32) -> String {
+    match vk {
+        crate::ffi::VK_LEFT => "left".to_string(),
+        crate::ffi::VK_RIGHT => "right".to_string(),
+        crate::ffi::VK_P => "p".to_string(),
+        crate::ffi::VK_Q => "q".to_string(),
+        crate::ffi::VK_S => "s".to_string(),
+        0x30..=0x39 => ((vk - 0x30 + b'0' as u32) as u8 as char).to_string(),
+        0x60..=0x69 => format!("numpad{}", vk - 0x60),
+        0x41..=0x5A => ((vk - 0x41 + b'a' as u32) as u8 as char).to_string(),
+        _ => format!("vk{vk}"),
     }
 }
 
@@ -78,6 +116,11 @@ pub fn resolve(text: &str) -> Config {
         }
     }
     Config { hotkeys }
+}
+
+/// Atajo por defecto de una clave canonica, o None si la clave no existe.
+pub fn default_hotkey(key: &str) -> Option<String> {
+    defaults().hotkeys.get(key).cloned()
 }
 
 fn is_known_hotkey_key(key: &str) -> bool {

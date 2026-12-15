@@ -146,11 +146,43 @@ fn d8_toggle_pause_changes_state_and_notifies_on_resume_failure() {
     assert!(desktops.toggle_pause());
     assert!(desktops.is_paused());
     assert!(desktops.os_mut().notifications.is_empty());
-    assert!(desktops.os_mut().registered.is_empty());
+
+    // La pausa solo libera los atajos de escritorio: Toggle y Quit sobreviven
+    // para poder reactivar la app o salir.
+    let registered = &desktops.os_mut().registered;
+    assert!(registered.contains(&g360_virgo::actions::ActionId::Toggle.as_u32()));
+    assert!(registered.contains(&g360_virgo::actions::ActionId::Quit.as_u32()));
+    assert!(!registered.contains(&g360_virgo::actions::ActionId::Switch2.as_u32()));
+    assert_eq!(registered.len(), 2);
 
     assert!(!desktops.toggle_pause());
     assert!(!desktops.is_paused());
     assert!(!desktops.os_mut().notifications.is_empty());
+}
+
+#[test]
+fn d12_refresh_prunes_dead_pinned_windows() {
+    let mut fake = FakeOs::new();
+    fake.windows = vec![10];
+    fake.visible = vec![10];
+    fake.foreground = Some(10);
+
+    let mut desktops = Desktops::new(fake);
+    desktops.toggle_pin_active();
+    assert!(desktops.is_pinned(10));
+    assert!(desktops.pinned_windows().any(|hwnd| hwnd == 10));
+    assert!(desktops.visible_on(0).any(|hwnd| hwnd == 10));
+
+    // La ventana fijada muere: refresh debe podarla de `pinned`.
+    let fake = desktops.os_mut();
+    fake.dead = vec![10];
+    desktops.refresh();
+
+    assert!(!desktops.is_pinned(10));
+    assert!(!desktops.pinned_windows().any(|hwnd| hwnd == 10));
+    for desk in 0..4 {
+        assert!(!desktops.visible_on(desk).any(|hwnd| hwnd == 10));
+    }
 }
 
 #[test]

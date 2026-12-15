@@ -7,7 +7,7 @@ Un solo comando deja el repo listo y verifica que todo este en verde:
 `.\scripts\verify.ps1`
 
 - Stack: rust (cargo)
-- Tests: 63 tests (17 unitarios y 46 de integracion), en x64 e i686
+- Tests: 65 tests (17 unitarios y 48 de integracion), en x64 e i686
 - Build: cargo build --release
 - R1.11: en local se valida automaticamente con `virgo.exe --selftest`
   (arranque, registro de hotkeys y creacion del icono de bandeja). En CI se
@@ -16,7 +16,7 @@ Un solo comando deja el repo listo y verifica que todo este en verde:
 
 ## Estructura
 
-- `src/ffi/` - declaraciones FFI de Win32 (la unica capa con `unsafe`)
+- `src/ffi/` - declaraciones FFI de Win32 (la capa principal de `unsafe`)
 - `src/windows.rs` - contenedor de ventanas
 - `src/desktops.rs` - logica de escritorios sobre el trait `Os`
 - `src/hotkeys.rs`, `src/actions.rs` - atajos y tabla de acciones
@@ -30,7 +30,9 @@ Un solo comando deja el repo listo y verifica que todo este en verde:
 - Cero dependencias externas: las APIs de Win32 se declaran a mano en `src/ffi/`.
 - Tests con `cargo test`; el harness corre en los dos targets (x64 e i686).
 - Comentarios que expliquen el POR QUE, no el QUE.
-- Todo `unsafe` confinado a `src/ffi/`, con el motivo.
+- Todo `unsafe` fuera de `src/ffi/` se limita al WndProc de `src/app.rs` (que
+  tiene que ser un callback de Win32) y a un par de `zeroed()` en `src/tray.rs`;
+  cada uno lleva comentario del por que.
 - `src/virgo.c` es el baseline de upstream: NO se modifica. Es la referencia del port.
 
 ## Variables de entorno

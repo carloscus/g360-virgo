@@ -162,9 +162,9 @@ impl<O: Os> Desktops<O> {
     pub fn toggle_pause(&mut self) -> bool {
         self.paused = !self.paused;
         if self.paused {
-            crate::actions::unregister_all(&mut self.os, &self.table);
+            crate::actions::unregister_desktop_hotkeys(&mut self.os, &self.table);
         } else {
-            let failed = crate::actions::register_all(&mut self.os, &self.table);
+            let failed = crate::actions::register_desktop_hotkeys(&mut self.os, &self.table);
             if !failed.is_empty() {
                 let ids: Vec<String> = failed.iter().map(|i| i.to_string()).collect();
                 self.os.notify(
@@ -180,9 +180,9 @@ impl<O: Os> Desktops<O> {
         if paused != self.paused {
             self.paused = paused;
             if paused {
-                crate::actions::unregister_all(&mut self.os, &self.table);
+                crate::actions::unregister_desktop_hotkeys(&mut self.os, &self.table);
             } else {
-                let failed = crate::actions::register_all(&mut self.os, &self.table);
+                let failed = crate::actions::register_desktop_hotkeys(&mut self.os, &self.table);
                 if !failed.is_empty() {
                     let ids: Vec<String> = failed.iter().map(|i| i.as_u32().to_string()).collect();
                     self.os.notify(
@@ -198,10 +198,11 @@ impl<O: Os> Desktops<O> {
     /// y agrega solo las ventanas nuevas (no en ningun escritorio ni en pinned).
     /// (E-10: alcance de refresh).
     pub fn refresh(&mut self) {
-        // 1. Eliminar muertas de todos los escritorios.
+        // 1. Eliminar muertas de todos los escritorios y de las fijadas.
         for desk in self.desks.iter_mut() {
             desk.remove_dead(|hwnd| !self.os.is_window_alive(hwnd));
         }
+        self.pinned.retain(|hwnd| self.os.is_window_alive(*hwnd));
 
         // 2. Solo en el escritorio actual: eliminar ventanas no visibles.
         let current = self.current;
@@ -385,7 +386,7 @@ impl<O: Os> Desktops<O> {
     /// Registra los atajos declarados por la tabla y devuelve los ids que no se
     /// pudieron registrar. Nunca termina el proceso ante un fallo de registro.
     pub fn register_desktop_hotkeys(&mut self) -> Vec<ActionId> {
-        crate::actions::register_all(&mut self.os, &self.table)
+        crate::actions::register_desktop_hotkeys(&mut self.os, &self.table)
     }
 }
 

@@ -23,36 +23,16 @@ struct TrayIcon {
 }
 
 impl TrayIcon {
-    /// Crea recursos GDI, la ventana de soporte oculta y anade el icono a la bandeja.
+    /// Crea recursos GDI y anade el icono a la bandeja usando la ventana de la
+    /// app. La ventana de la app tiene el WndProc real que atiende WM_TRAYICON.
     /// baseline src/virgo.c:84-104 (trayicon_init).
-    fn new(_h_wnd: HWND, h_instance: HINSTANCE) -> Result<Self, TrayError> {
-        let class_name = to_wide("STATIC");
-        let window_name = to_wide("virgo");
-        let h_wnd = create_window_ex_w(
-            0,
-            &class_name,
-            &window_name,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            h_instance,
-        );
+    fn new(h_wnd: HWND) -> Result<Self, TrayError> {
         if h_wnd == 0 {
             return Err(TrayError::CreateWindow);
         }
 
         let cx = system_metrics_cx_sm_icon();
-        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
-        // E-08/L8: cbSize debe ser el tamanio real del struct en este target.
-        nid.cb_size = notify_icon_data_size();
-        nid.h_wnd = h_wnd;
-        nid.u_id = 100;
-        nid.u_flags = NIF_ICON | NIF_MESSAGE;
-        nid.u_callback_message = WM_TRAYICON;
+        let mut nid = tray_notify_data(h_wnd);
 
         let h_dc = get_dc(h_wnd);
         let h_bitmap = create_compatible_bitmap(h_dc, cx, cx);
@@ -148,6 +128,20 @@ pub fn notify_icon_data_size() -> u32 {
     std::mem::size_of::<NOTIFYICONDATAW>() as u32
 }
 
+/// Construye el `NOTIFYICONDATAW` inicializado exactamente como lo usa la app.
+/// Permite verificar en tests el `cb_size`, los flags y el mensaje de callback.
+pub fn tray_notify_data(h_wnd: HWND) -> NOTIFYICONDATAW {
+    let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    // unsafe: Win32 exige una estructura C totalmente inicializada; zeroed es
+    // seguro para NOTIFYICONDATAW porque no contiene punteros ni campos no triviales.
+    nid.cb_size = notify_icon_data_size();
+    nid.h_wnd = h_wnd;
+    nid.u_id = 100;
+    nid.u_flags = NIF_ICON | NIF_MESSAGE;
+    nid.u_callback_message = WM_TRAYICON;
+    nid
+}
+
 /// Errores del icono de bandeja.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayError {
@@ -182,9 +176,15 @@ pub struct Tray {
 }
 
 impl Tray {
+    /// Tray sin icono: placeholder para publicar el estado antes de crearlo.
+    pub fn empty() -> Self {
+        Tray { icon: None }
+    }
+
     /// Crea los recursos y anade el icono a la bandeja.
-    pub fn new(h_wnd: HWND, h_instance: HINSTANCE) -> Result<Self, TrayError> {
-        TrayIcon::new(h_wnd, h_instance).map(|icon| Tray { icon: Some(icon) })
+    /// `h_wnd` debe ser la ventana de la app: es la que recibe WM_TRAYICON.
+    pub fn new(h_wnd: HWND) -> Result<Self, TrayError> {
+        TrayIcon::new(h_wnd).map(|icon| Tray { icon: Some(icon) })
     }
 
     /// Devuelve `true` si el icono esta creado.

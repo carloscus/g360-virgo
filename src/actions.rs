@@ -32,6 +32,45 @@ pub fn unregister_all<O: crate::desktops::Os>(os: &mut O, table: &[ActionSpec]) 
     }
 }
 
+/// `true` si la accion es de escritorio y por lo tanto se pausa con el resto.
+pub fn is_desktop_action(action: Action) -> bool {
+    matches!(
+        action,
+        Action::SwitchTo(_) | Action::MoveActiveTo(_) | Action::Prev | Action::Next | Action::Pin
+    )
+}
+
+/// Registra solo los atajos de escritorio de la tabla.
+/// Toggle y Quit quedan activos durante la pausa para poder recuperar la app.
+pub fn register_desktop_hotkeys<O: crate::desktops::Os>(
+    os: &mut O,
+    table: &[ActionSpec],
+) -> Vec<ActionId> {
+    let mut failed = Vec::new();
+    for spec in table {
+        if !is_desktop_action(spec.action) {
+            continue;
+        }
+        if let Some(hk) = spec.hotkey {
+            let mods = hk.mods.0 | crate::hotkeys::Mods::NOREPEAT.0;
+            if !os.register_hotkey(spec.id.as_u32(), mods, hk.vk) {
+                failed.push(spec.id);
+            }
+        }
+    }
+    failed
+}
+
+/// Libera solo los atajos de escritorio de la tabla.
+/// Toggle y Quit se conservan para poder reactivar atajos o salir de la app.
+pub fn unregister_desktop_hotkeys<O: crate::desktops::Os>(os: &mut O, table: &[ActionSpec]) {
+    for spec in table {
+        if is_desktop_action(spec.action) {
+            let _ = os.unregister_hotkey(spec.id.as_u32());
+        }
+    }
+}
+
 /// Id de notificacion estable: el valor que viaja en `wParam` de WM_HOTKEY y
 /// en `idCommand` del menu de bandeja. 0 queda libre como "sin accion".
 /// Los discriminantes son EXPLICITOS (E-08): no se usan `...` ni valores implicitos.

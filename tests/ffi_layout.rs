@@ -2,7 +2,6 @@ use g360_virgo::ffi::structs::{
     TimeoutOrVersion, HICON, HWND, ICONINFO, MSG, NOTIFYICONDATAW, POINT, RECT, WINDOWINFO,
     WNDCLASSW,
 };
-use g360_virgo::tray::notify_icon_data_size;
 
 #[test]
 fn notifyicondataw_layout() {
@@ -207,10 +206,22 @@ fn wndclassw_layout() {
 
 #[test]
 fn notifyicondataw_size_matches_the_cb_size_written_by_the_app() {
-    assert_eq!(
-        notify_icon_data_size() as usize,
-        std::mem::size_of::<NOTIFYICONDATAW>()
-    );
+    // Se afirma sobre la INSTANCIA REAL que inicializa la app, no sobre
+    // `notify_icon_data_size()` (que derivaria del mismo `size_of` y seria
+    // tautologico). Si alguien hardcodea 956 (x86), este assert falla en x64.
+    let nid = g360_virgo::tray::tray_notify_data(0);
+
+    #[cfg(target_pointer_width = "32")]
+    {
+        assert_eq!(nid.cb_size, std::mem::size_of::<NOTIFYICONDATAW>() as u32);
+        assert_eq!(nid.cb_size, 956);
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(nid.cb_size, std::mem::size_of::<NOTIFYICONDATAW>() as u32);
+        assert_eq!(nid.cb_size, 976);
+    }
 }
 
 #[test]

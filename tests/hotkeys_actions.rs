@@ -99,11 +99,19 @@ fn c4_registration_uses_the_modified_table_after_pause() {
     assert!(register_all(desktops.os_mut(), &table).is_empty());
 
     desktops.set_paused(true);
-    assert!(desktops.os_mut().registered.is_empty());
+    // La pausa solo libera los atajos de escritorio: Toggle y Quit sobreviven
+    // para poder reactivar la app o salir.
+    let fake = desktops.os_mut();
+    assert!(fake.registered.contains(&ActionId::Toggle.as_u32()));
+    assert!(fake.registered.contains(&ActionId::Quit.as_u32()));
+    assert!(!fake.registered.contains(&ActionId::Switch2.as_u32()));
+    assert_eq!(fake.registered.len(), 2);
 
     desktops.set_paused(false);
     let fake = desktops.os_mut();
     assert!(fake.registered.contains(&ActionId::Switch2.as_u32()));
+    assert!(fake.registered.contains(&ActionId::Toggle.as_u32()));
+    assert!(fake.registered.contains(&ActionId::Quit.as_u32()));
     assert_eq!(fake.registered.len(), 21);
 }
 
@@ -162,6 +170,70 @@ fn c4_registration_uses_the_modified_hotkey_not_the_default() {
     assert!(register_all(&mut os, &table).is_empty());
 
     assert_eq!(os.registered.len(), 21);
+    assert_eq!(LAST_VK.load(Ordering::SeqCst), 0x39);
+    assert_ne!(LAST_VK.load(Ordering::SeqCst), 0x32);
+}
+
+#[test]
+fn c4_pause_resume_re_registers_the_modified_desktop_hotkey() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static LAST_VK: AtomicU32 = AtomicU32::new(0);
+
+    struct RecordingOs {
+        registered: Vec<u32>,
+    }
+
+    impl Os for RecordingOs {
+        fn enum_top_level_windows(&self, _out: &mut Vec<g360_virgo::windows::NativeWindow>) {}
+        fn window_info(
+            &self,
+            _hwnd: g360_virgo::windows::NativeWindow,
+        ) -> Option<g360_virgo::desktops::WindowInfo> {
+            None
+        }
+        fn is_window_alive(&self, _hwnd: g360_virgo::windows::NativeWindow) -> bool {
+            true
+        }
+        fn is_window_visible(&self, _hwnd: g360_virgo::windows::NativeWindow) -> bool {
+            true
+        }
+        fn foreground_window(&self) -> Option<g360_virgo::windows::NativeWindow> {
+            None
+        }
+        fn show_window(&mut self, _hwnd: g360_virgo::windows::NativeWindow, _show: bool) {}
+        fn set_tray_number(&mut self, _number: u32) {}
+        fn notify(&mut self, _title: &str, _body: &str) {}
+        fn register_hotkey(&mut self, id: u32, _mods: u32, vk: u32) -> bool {
+            self.registered.push(id);
+            if id == ActionId::Switch2.as_u32() {
+                LAST_VK.store(vk, Ordering::SeqCst);
+            }
+            true
+        }
+        fn unregister_hotkey(&mut self, id: u32) -> bool {
+            self.registered.retain(|&x| x != id);
+            true
+        }
+    }
+
+    let mut table = default_table();
+    let switch2 = table
+        .iter_mut()
+        .find(|spec| spec.id == ActionId::Switch2)
+        .expect("Switch2 presente");
+    switch2.hotkey = Some(parse_hotkey("alt+9").expect("atajo valido"));
+
+    let mut desktops = Desktops::new(RecordingOs {
+        registered: Vec::new(),
+    });
+    desktops.set_table(table.clone());
+    assert!(register_all(desktops.os_mut(), &table).is_empty());
+    assert_eq!(LAST_VK.load(Ordering::SeqCst), 0x39);
+
+    desktops.set_paused(true);
+    // Al reanudar, el atajo de escritorio se registra con el valor del INI.
+    desktops.set_paused(false);
     assert_eq!(LAST_VK.load(Ordering::SeqCst), 0x39);
     assert_ne!(LAST_VK.load(Ordering::SeqCst), 0x32);
 }

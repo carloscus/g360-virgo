@@ -39,11 +39,9 @@ pub struct App {
 
 impl App {
     /// Crea la app con el SO dado, cargando la configuracion y creando el icono de bandeja.
-    pub fn new(os: RealOs, h_wnd: HWND, h_instance: HINSTANCE) -> Result<Self, AppError> {
+    pub fn new(os: RealOs, h_wnd: HWND) -> Result<Self, AppError> {
         let cfg = load_or_defaults();
         let table = default_table_with_ini(&cfg);
-
-        let tray = Tray::new(h_wnd, h_instance).map_err(|_| AppError::Tray)?;
 
         let taskbar_created_msg =
             register_window_message(&to_wide(crate::tray::TASKBAR_CREATED_MSG));
@@ -60,22 +58,28 @@ impl App {
             );
         }
 
-        Ok(Self {
-            state: Box::new(WndProcState {
-                desktops,
-                tray,
-                table,
-                taskbar_created_msg,
-                hwnd: h_wnd,
-                quit_requested: false,
-            }),
-        })
+        let mut state = Box::new(WndProcState {
+            desktops,
+            tray: Tray::empty(),
+            table,
+            taskbar_created_msg,
+            hwnd: h_wnd,
+            quit_requested: false,
+        });
+
+        // El estado se publica ANTES de crear el icono: el WndProc puede
+        // recibir WM_TRAYICON en cuanto el shell conoce el icono.
+        publish_window_state(state.as_mut(), h_wnd);
+
+        let tray = Tray::new(h_wnd).map_err(|_| AppError::Tray)?;
+        state.tray = tray;
+
+        Ok(Self { state })
     }
 
-    /// Publica el estado para el WndProc y ejecuta el message loop.
+    /// Ejecuta el message loop.
     pub fn run(&mut self) -> RunResult {
         let hwnd = self.state.hwnd;
-        publish_window_state(self.state.as_mut(), hwnd);
         let result = self.run_loop();
         clear_window_state(hwnd);
         result
@@ -224,9 +228,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w_param: usize, l_param
     let state = unsafe { &mut *(state_ptr as *mut WndProcState) };
 
     if msg == state.taskbar_created_msg {
+        // Solo se recupera el icono: RegisterHotKey es de ambito de hilo y no
+        // se ve afectado por el reinicio del shell/Explorer, asi que los
+        // hotkeys siguen vigentes y re-registrarlos fallaria.
         state.tray.recover();
-        let failed = crate::actions::register_all(state.desktops.os_mut(), &state.table);
-        notify_failed_hotkeys(state.desktops.os_mut(), &failed);
         return 0;
     }
 
@@ -286,17 +291,6 @@ fn publish_window_state(state: &mut WndProcState, hwnd: HWND) {
 /// Limpia el puntero publicado antes de destruir el estado.
 fn clear_window_state(hwnd: HWND) {
     set_window_long_ptr_w(hwnd, crate::ffi::GWL_USERDATA, 0);
-}
-
-/// Notifica los ids que no se pudieron registrar sin interrumpir la app.
-fn notify_failed_hotkeys<O: Os>(os: &mut O, failed: &[ActionId]) {
-    if !failed.is_empty() {
-        let ids: Vec<String> = failed.iter().map(|i| i.to_string()).collect();
-        os.notify(
-            "Virgo",
-            &format!("Hotkeys sin registrar: {}", ids.join(", ")),
-        );
-    }
 }
 
 /// Busca el ActionId asociado a un id WM_HOTKEY (despacho por tabla, fix B-09/B-10).

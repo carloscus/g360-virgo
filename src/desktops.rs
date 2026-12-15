@@ -216,6 +216,11 @@ impl<O: Os> Desktops<O> {
         let mut candidatas = Vec::new();
         self.os.enum_top_level_windows(&mut candidatas);
         for hwnd in candidatas {
+            // Una ventana muerta no se agrega: evita reintroducirla en el mismo refresh
+            // que la acaba de eliminar (baseline src/virgo.c:202).
+            if !self.os.is_window_alive(hwnd) {
+                continue;
+            }
             if !self.is_valid_window(hwnd) {
                 continue;
             }
@@ -576,6 +581,8 @@ pub mod fake {
         pub windows: Vec<NativeWindow>,
         /// Ventanas que `is_window_alive` reporta como muertas.
         pub dead: Vec<NativeWindow>,
+        /// Ventanas para las que `window_info` falla (GetWindowInfo invalido).
+        pub invalid: Vec<NativeWindow>,
         /// Ventanas visibles (por defecto, todas las de `windows`).
         pub visible: Vec<NativeWindow>,
         /// Ventana en primer plano.
@@ -604,7 +611,10 @@ pub mod fake {
             out.extend_from_slice(&self.windows);
         }
 
-        fn window_info(&self, _hwnd: NativeWindow) -> Option<WindowInfo> {
+        fn window_info(&self, hwnd: NativeWindow) -> Option<WindowInfo> {
+            if self.invalid.contains(&hwnd) {
+                return None; // GetWindowInfo fallo: la ventana no es valida (fix B-02)
+            }
             Some(WindowInfo {
                 style: 0x1000_0000,
                 ex_style: 0,

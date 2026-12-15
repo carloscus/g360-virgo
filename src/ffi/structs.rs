@@ -131,4 +131,8 @@ pub struct WINDOWINFO {
     pub dw_style: u32,
     pub dw_ex_style: u32,
     pub dw_window_status: u32,
+    pub cx_window_borders: u32,
+    pub cy_window_borders: u32,
+    pub atom_window_type: u16,
+    pub w_creator_version: u16,
 }
